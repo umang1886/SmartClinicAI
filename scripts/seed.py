@@ -32,8 +32,8 @@ class StaffSeed:
 
 STAFF_SEEDS = (
     StaffSeed("receptionist", "SEED_RECEPTIONIST_EMAIL", "SEED_RECEPTIONIST_PASSWORD", "Seed Receptionist"),
-    StaffSeed("doctor", "SEED_DOCTOR_ONE_EMAIL", "SEED_DOCTOR_ONE_PASSWORD", "Seed Doctor One"),
-    StaffSeed("doctor", "SEED_DOCTOR_TWO_EMAIL", "SEED_DOCTOR_TWO_PASSWORD", "Seed Doctor Two"),
+    StaffSeed("doctor", "SEED_DOCTOR_ONE_EMAIL", "SEED_DOCTOR_ONE_PASSWORD", "Dr. Arjun"),
+    StaffSeed("doctor", "SEED_DOCTOR_TWO_EMAIL", "SEED_DOCTOR_TWO_PASSWORD", "Dr. Nitesh"),
     StaffSeed("lab_staff", "SEED_LAB_STAFF_EMAIL", "SEED_LAB_STAFF_PASSWORD", "Seed Lab Staff"),
     StaffSeed("pharmacist", "SEED_PHARMACIST_EMAIL", "SEED_PHARMACIST_PASSWORD", "Seed Pharmacist"),
 )
