@@ -1,22 +1,19 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { Activity, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import type { UserRole } from './AuthContext'
 import { useAuth } from './AuthContext'
 import {
   clearRegistrationDraft,
-  clearRegistrationVerified,
   clearResetPhone,
-  isRegistrationVerified,
   readRegistrationDraft,
   readResetPhone,
   saveRegistrationDraft,
   saveResetPhone,
-  markRegistrationVerified,
   type RegistrationDraft,
 } from './pending'
-import { ApiError, apiRequest } from '../lib/api'
-import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabase'
+import { apiRequest } from '../lib/api'
+import { saveAuthSession, type AuthSession } from './session'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Select } from '../components/ui/Select'
@@ -41,11 +38,6 @@ function AuthFrame({ children, eyebrow, title }: { children: ReactNode; eyebrow:
       <section aria-labelledby="auth-title" className="auth-card">
         <p className="eyebrow">{eyebrow}</p>
         <h1 id="auth-title">{title}</h1>
-        {!isSupabaseConfigured ? (
-          <div className="auth-alert auth-alert--error" role="alert">
-            Authentication is not configured. Set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> in <code>frontend/.env.local</code>, then restart Vite.
-          </div>
-        ) : null}
         {children}
       </section>
       <p className="auth-footnote"><ShieldCheck aria-hidden="true" size={14} /> Your health information is private to your account.</p>
@@ -61,7 +53,7 @@ function logAuthFailure(operation: string, error: unknown) {
   const details = error && typeof error === 'object'
     ? error as { code?: unknown; status?: unknown }
     : null
-  console.error('[auth] Supabase request failed', {
+  console.error('[auth] Backend authentication request failed', {
     operation,
     code: typeof details?.code === 'string' ? details.code : undefined,
     status: typeof details?.status === 'number' ? details.status : undefined,
@@ -118,15 +110,13 @@ export function HomePage() {
 
 export function PatientLoginPage() {
   const navigate = useNavigate()
-  const { refreshProfile, signOut } = useAuth()
+  const { refreshProfile } = useAuth()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [canResumeRegistration, setCanResumeRegistration] = useState(false)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
-    setCanResumeRegistration(false)
     setBusy(true)
     const form = new FormData(event.currentTarget)
     const phone = normalizeE164Phone(String(form.get('phone') ?? ''))
@@ -137,20 +127,20 @@ export function PatientLoginPage() {
       return
     }
     try {
-      const { error: signInError } = await getSupabaseClient().auth.signInWithPassword({ phone, password })
-      if (signInError) throw new Error('Incorrect mobile number or password.')
+      const session = await apiRequest<AuthSession>('/auth/patient/login', {
+        method: 'POST',
+        body: { phone, password },
+      })
+      saveAuthSession(session)
       const profile = await refreshProfile()
       if (!profile) {
-        setCanResumeRegistration(true)
-        setError('Your mobile number and password were accepted, but the clinic could not verify your patient profile.')
+        setError('Sign-in succeeded, but your clinic profile could not be loaded. Please try again.')
         return
       }
-      if (profile.role !== 'patient') {
-        await signOut()
-        throw new Error('Incorrect mobile number or password.')
-      }
+      if (profile.role !== 'patient') throw new Error('The sign-in details could not be verified.')
       navigate('/patient', { replace: true })
     } catch (submitError) {
+      logAuthFailure('patient_password_login', submitError)
       setError(submitError instanceof Error ? submitError.message : 'Sign in could not be completed.')
     } finally {
       setBusy(false)
@@ -164,8 +154,7 @@ export function PatientLoginPage() {
         <Input autoComplete="tel" label="Mobile number" name="phone" placeholder="+91 98765 43210" required />
         <Input autoComplete="current-password" label="Password" name="password" type="password" required />
         {error ? <FormError>{error}</FormError> : null}
-        {canResumeRegistration ? <p className="auth-separator">Recently verified? <Link to="/verify-otp">Resume registration</Link></p> : null}
-        <Button disabled={busy || !isSupabaseConfigured} type="submit">{busy ? 'Signing in…' : 'Sign in'}</Button>
+        <Button disabled={busy} type="submit">{busy ? 'Signing in…' : 'Sign in'}</Button>
       </form>
       <div className="auth-links">
         <Link to="/forgot-password">Forgot password?</Link>
@@ -193,7 +182,7 @@ export function RegisterPage() {
       return
     }
 
-    const draft = {
+    const draft: RegistrationDraft = {
       full_name: String(form.get('full_name') ?? '').trim(),
       phone,
       email: String(form.get('email') ?? '').trim(),
@@ -203,20 +192,10 @@ export function RegisterPage() {
       consent_calls: form.get('consent_calls') === 'on',
       consent_whatsapp: form.get('consent_whatsapp') === 'on',
     }
-    const password = String(form.get('password') ?? '')
     try {
-      const { data, error: signUpError } = await getSupabaseClient().auth.signUp({
-        phone: draft.phone,
-        password,
-        options: { data: { full_name: draft.full_name } },
-      })
-      if (signUpError) throw signUpError
-      if (!data.user) {
-        throw new Error('Supabase did not return a signup user. Check the Supabase Auth logs and phone provider configuration.')
-      }
-      console.info('[auth] Supabase accepted phone signup', {
-        userReturned: true,
-        sessionIssued: Boolean(data.session),
+      await apiRequest('/auth/patient/register/start', {
+        method: 'POST',
+        body: { phone: draft.phone },
       })
       saveRegistrationDraft(draft)
       navigate('/verify-otp')
@@ -249,7 +228,6 @@ export function RegisterPage() {
           placeholder="Choose an option"
           required
         />
-        <Input autoComplete="new-password" label="Password" minLength={8} name="password" type="password" required />
         <fieldset className="consent-fields">
           <legend>Optional communication and processing consent</legend>
           <label><input name="consent_calls" type="checkbox" /> I agree to receive appointment calls.</label>
@@ -257,7 +235,7 @@ export function RegisterPage() {
           <label><input name="consent_ai" type="checkbox" /> I agree to AI processing for lab report explanations.</label>
         </fieldset>
         {error ? <FormError>{error}</FormError> : null}
-        <Button disabled={busy || !isSupabaseConfigured} type="submit">{busy ? 'Sending verification…' : 'Continue to mobile verification'}</Button>
+        <Button disabled={busy} type="submit">{busy ? 'Sending verification…' : 'Continue to mobile verification'}</Button>
       </form>
       <p className="auth-separator">Already registered? <Link to="/login">Sign in</Link></p>
     </AuthFrame>
@@ -277,45 +255,17 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [patientCode, setPatientCode] = useState('')
-  const [verified, setVerified] = useState(false)
-
-  useEffect(() => {
-    if (!isSupabaseConfigured || !isRegistrationVerified()) return
-    let active = true
-    void getSupabaseClient().auth.getUser().then(({ data, error: userError }) => {
-      if (!active) return
-      if (userError) {
-        clearRegistrationVerified()
-        logAuthFailure('resume_phone_verification', userError)
-        return
-      }
-      if (data.user?.phone === draft.phone && data.user.phone_confirmed_at) {
-        setVerified(true)
-      } else {
-        clearRegistrationVerified()
-      }
-    }).catch((userError: unknown) => {
-      if (!active) return
-      clearRegistrationVerified()
-      logAuthFailure('resume_phone_verification', userError)
-    })
-    return () => {
-      active = false
-    }
-  }, [draft.phone])
 
   async function resendCode() {
     setBusy(true)
     setError('')
     setNotice('')
     try {
-      const { error: resendError } = await getSupabaseClient().auth.resend({
-        type: 'sms',
-        phone: draft.phone,
+      await apiRequest('/auth/patient/register/start', {
+        method: 'POST',
+        body: { phone: draft.phone },
       })
-      if (resendError) throw resendError
-      console.info('[auth] Supabase accepted signup OTP resend request')
-      setNotice('Supabase accepted the resend request. Check your SMS messages; delivery is confirmed in Supabase Auth and Twilio logs.')
+      setNotice('A new verification code was requested. Use the newest code you receive.')
     } catch (resendError) {
       logAuthFailure('signup_otp_resend', resendError)
       setError(resendError instanceof Error ? resendError.message : 'A new verification code could not be requested.')
@@ -329,42 +279,20 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
     setBusy(true)
     setError('')
     setNotice('')
-    let phase = 'verify_signup_otp'
     try {
-      const auth = getSupabaseClient().auth
-      if (!verified) {
-        const form = new FormData(event.currentTarget)
-        const token = String(form.get('token') ?? '').trim()
-        const { data, error: verifyError } = await auth.verifyOtp({ phone: draft.phone, token, type: 'sms' })
-        if (verifyError) throw verifyError
-        if (
-          !data.user
-          || data.user.phone !== draft.phone
-          || !data.user.phone_confirmed_at
-        ) {
-          throw new Error('Supabase did not confirm this phone number. Request a new code and try again.')
-        }
-        markRegistrationVerified()
-        setVerified(true)
+      const form = new FormData(event.currentTarget)
+      const password = String(form.get('password') ?? '')
+      const confirmPassword = String(form.get('confirm_password') ?? '')
+      if (password !== confirmPassword) {
+        setError('The passwords do not match.')
+        return
       }
-      phase = 'load_verified_session'
-      const { data: sessionData, error: sessionError } = await auth.getSession()
-      if (sessionError) throw sessionError
-      if (
-        !sessionData.session
-        || sessionData.session.user.phone !== draft.phone
-        || !sessionData.session.user.phone_confirmed_at
-      ) {
-        clearRegistrationVerified()
-        setVerified(false)
-        throw new Error('Your verified phone session is missing or expired. Request a new code and verify again.')
-      }
-
-      phase = 'complete_patient_registration'
-      const result = await apiRequest<{ patient_code: string }>('/auth/complete-registration', {
+      const session = await apiRequest<AuthSession>('/auth/patient/register/verify', {
         method: 'POST',
-        accessToken: sessionData.session.access_token,
         body: {
+          phone: draft.phone,
+          code: String(form.get('token') ?? '').trim(),
+          password,
           full_name: draft.full_name,
           email: draft.email,
           dob: draft.dob,
@@ -374,58 +302,38 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
           consent_whatsapp: draft.consent_whatsapp,
         },
       })
-      setPatientCode(result.patient_code)
-      phase = 'refresh_patient_profile'
+      saveAuthSession(session)
+      setPatientCode(session.profile.patient_code ?? '')
+      clearRegistrationDraft()
       const profile = await refreshProfile()
       if (profile?.role === 'patient') {
-        clearRegistrationDraft()
         navigate('/patient', { replace: true })
       } else {
-        setError(`Your account was created with Patient ID ${result.patient_code}, but the portal could not load. Please sign in again.`)
+        setError(`Your account was created with Patient ID ${session.profile.patient_code ?? ''}, but the portal could not load. Please sign in again.`)
       }
     } catch (submitError) {
-      logAuthFailure(phase, submitError)
-      if (submitError instanceof ApiError && submitError.status === 401) {
-        if (submitError.code === 'MISSING_BEARER_TOKEN') {
-          setError('Your phone was verified, but the browser did not send the sign-in session to the clinic server. Refresh the page and try completing registration again.')
-        } else if (submitError.code === 'SUPABASE_API_KEY_REJECTED') {
-          setError('Supabase rejected the API key used by the backend. Check that backend SUPABASE_ANON_KEY is the project’s anon/publishable key (not a secret or service-role key), then restart the API.')
-        } else if (submitError.code === 'TOKEN_PROJECT_MISMATCH') {
-          setError('The session was issued by a different Supabase project than the backend is checking. Compare the project URL in both frontend/.env.local and backend/.env, then sign in again.')
-        } else if (submitError.code === 'SUPABASE_TOKEN_EXPIRED') {
-          setError('Your verified session expired before registration finished. Sign in again, then resume registration.')
-        } else if (submitError.code === 'INVALID_SUPABASE_USER_RESPONSE') {
-          setError('Supabase accepted your session, but the clinic server could not parse the returned account information. Please share this code with the developer: INVALID_SUPABASE_USER_RESPONSE.')
-        } else if (submitError.code === 'INVALID_SUPABASE_SESSION') {
-          setError('Your phone was verified, but Supabase rejected the session token sent to the clinic server. Check that both apps use the same project and that the token has not expired, then sign in again.')
-        } else {
-          setError(`Your phone was verified, but the clinic server rejected the Supabase session (${submitError.code}).`)
-        }
-      } else {
-        setError(submitError instanceof Error ? submitError.message : 'Mobile verification could not be completed.')
-      }
+      logAuthFailure('patient_registration_verify', submitError)
+      setError(submitError instanceof Error ? submitError.message : 'Mobile verification could not be completed.')
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <AuthFrame eyebrow="MOBILE VERIFICATION" title={verified ? 'Complete your registration' : 'Check your phone'}>
-      <p className="auth-description">
-        {verified ? 'Your number is verified. Finish setting up your account.' : `Enter the six-digit code sent to ${draft.phone}.`}
-      </p>
+    <AuthFrame eyebrow="MOBILE VERIFICATION" title="Check your phone">
+      <p className="auth-description">Enter the code sent to {draft.phone}, then set your patient-account password.</p>
       {patientCode ? <FormSuccess>Your Patient ID is {patientCode}.</FormSuccess> : null}
       <form className="auth-form" onSubmit={submit}>
-        {!verified ? <Input autoComplete="one-time-code" inputMode="numeric" label="Verification code" maxLength={6} minLength={6} name="token" pattern="[0-9]{6}" required /> : null}
+        <Input autoComplete="one-time-code" inputMode="numeric" label="Verification code" maxLength={10} minLength={4} name="token" pattern="[0-9]{4,10}" required />
+        <Input autoComplete="new-password" label="Password" minLength={8} name="password" type="password" required />
+        <Input autoComplete="new-password" label="Confirm password" minLength={8} name="confirm_password" type="password" required />
         {notice ? <FormSuccess>{notice}</FormSuccess> : null}
         {error ? <FormError>{error}</FormError> : null}
-        <Button disabled={busy || !isSupabaseConfigured} type="submit">{busy ? 'Verifying…' : verified ? 'Complete registration' : 'Verify and create account'}</Button>
+        <Button disabled={busy} type="submit">{busy ? 'Verifying…' : 'Verify and create account'}</Button>
       </form>
-      {!verified ? (
-        <Button disabled={busy || !isSupabaseConfigured} onClick={() => void resendCode()} type="button" variant="secondary">
-          {busy ? 'Requesting…' : 'Resend code'}
-        </Button>
-      ) : null}
+      <Button disabled={busy} onClick={() => void resendCode()} type="button" variant="secondary">
+        {busy ? 'Requesting…' : 'Resend code'}
+      </Button>
       <button className="auth-back" onClick={() => navigate('/register')} type="button"><ArrowLeft size={15} /> Edit registration details</button>
     </AuthFrame>
   )
@@ -433,33 +341,70 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
 
 export function StaffLoginPage() {
   const navigate = useNavigate()
-  const { refreshProfile } = useAuth()
+  const { refreshProfile, signOut } = useAuth()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [requested, setRequested] = useState(false)
+  const [phone, setPhone] = useState('')
+  const [role, setRole] = useState('')
+
+  async function resendCode() {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await apiRequest('/auth/staff/otp/start', {
+        method: 'POST',
+        body: { role, phone },
+      })
+      setNotice(`If an active ${role.replace('_', ' ')} account has this number, a code has been sent.`)
+    } catch (requestError) {
+      logAuthFailure('staff_otp_resend', requestError)
+      setError(requestError instanceof Error ? requestError.message : 'A new code could not be requested.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setBusy(true)
     setError('')
-    const form = new FormData(event.currentTarget)
-    const role = String(form.get('role') ?? '')
-    const email = String(form.get('email') ?? '').trim()
-    const password = String(form.get('password') ?? '')
-
     try {
-      const session = await apiRequest<{ access_token: string; refresh_token: string }>('/auth/staff-login', {
-        method: 'POST',
-        body: { role, email, password },
-      })
-      const { error: sessionError } = await getSupabaseClient().auth.setSession(session)
-      if (sessionError) throw sessionError
-      const profile = await refreshProfile()
-      if (!profile || profile.role !== role) {
-        await getSupabaseClient().auth.signOut()
-        throw new Error('Incorrect email, password or role.')
+      if (!requested) {
+        const form = new FormData(event.currentTarget)
+        const normalizedPhone = normalizeE164Phone(String(form.get('phone') ?? ''))
+        const selectedRole = String(form.get('role') ?? '')
+        if (!normalizedPhone) throw new Error('Enter your mobile number with country code.')
+        await apiRequest('/auth/staff/otp/start', {
+          method: 'POST',
+          body: { role: selectedRole, phone: normalizedPhone },
+        })
+        setPhone(normalizedPhone)
+        setRole(selectedRole)
+        setRequested(true)
+        setNotice(`If an active ${selectedRole.replace('_', ' ')} account has this number, a code has been sent.`)
+      } else {
+        const form = new FormData(event.currentTarget)
+        const session = await apiRequest<AuthSession>('/auth/staff/otp/verify', {
+          method: 'POST',
+          body: {
+            phone,
+            role,
+            code: String(form.get('token') ?? '').trim(),
+          },
+        })
+        saveAuthSession(session)
+        const profile = await refreshProfile()
+        if (!profile || profile.role !== role) {
+          await signOut()
+          throw new Error('The sign-in details could not be verified.')
+        }
+        navigate(roleHome(profile.role), { replace: true })
       }
-      navigate(roleHome(profile.role), { replace: true })
     } catch (submitError) {
+      logAuthFailure(requested ? 'staff_otp_verify' : 'staff_otp_start', submitError)
       setError(submitError instanceof Error ? submitError.message : 'Incorrect email, password or role.')
     } finally {
       setBusy(false)
@@ -470,18 +415,34 @@ export function StaffLoginPage() {
     <AuthFrame eyebrow="STAFF ACCESS" title="Sign in to your workspace">
       <p className="auth-description">Staff accounts are created by the clinic administrator. Public staff registration is not available.</p>
       <form className="auth-form" onSubmit={submit}>
-        <Select
-          label="Work role"
-          name="role"
-          options={staffRoles}
-          placeholder="Select your role"
-          required
-        />
-        <Input autoComplete="username" label="Work email" name="email" type="email" required />
-        <Input autoComplete="current-password" label="Password" name="password" type="password" required />
+        {!requested ? (
+          <>
+            <Select
+              label="Work role"
+              name="role"
+              onChange={(event) => setRole(event.target.value)}
+              options={staffRoles}
+              placeholder="Select your role"
+              required
+            />
+            <Input autoComplete="tel" label="Registered mobile number" name="phone" placeholder="+91 98765 43210" required />
+          </>
+        ) : (
+          <>
+            <p className="auth-description">Enter the verification code sent to {phone}.</p>
+            <Input autoComplete="one-time-code" inputMode="numeric" label="Verification code" maxLength={10} minLength={4} name="token" pattern="[0-9]{4,10}" required />
+          </>
+        )}
+        {notice ? <FormSuccess>{notice}</FormSuccess> : null}
         {error ? <FormError>{error}</FormError> : null}
-        <Button disabled={busy || !isSupabaseConfigured} type="submit">{busy ? 'Signing in…' : 'Sign in to staff panel'}</Button>
+        <Button disabled={busy} type="submit">{busy ? requested ? 'Verifying…' : 'Sending code…' : requested ? 'Verify and sign in' : 'Send verification code'}</Button>
       </form>
+      {requested ? (
+        <div className="auth-links">
+          <button className="auth-back" disabled={busy} onClick={() => void resendCode()} type="button">Resend code</button>
+          <button className="auth-back" disabled={busy} onClick={() => { setRequested(false); setError(''); setNotice('') }} type="button">Change mobile number</button>
+        </div>
+      ) : null}
       <p className="auth-separator">Patient? <Link to="/login">Use patient sign in</Link></p>
     </AuthFrame>
   )
@@ -504,18 +465,15 @@ export function ForgotPasswordPage() {
       return
     }
     try {
-      const { error: otpError } = await getSupabaseClient().auth.signInWithOtp({
-        phone,
-        options: { shouldCreateUser: false },
+      await apiRequest('/auth/password-reset/start', {
+        method: 'POST',
+        body: { phone },
       })
-      if (otpError && [400, 404, 422].includes(otpError.status ?? 0)) {
-        setSent(true)
-        return
-      }
-      if (otpError) throw otpError
       saveResetPhone(phone)
+      setSent(true)
       navigate('/reset-password')
     } catch (submitError) {
+      logAuthFailure('patient_password_reset_start', submitError)
       setError(submitError instanceof Error ? submitError.message : 'A reset code could not be requested.')
     } finally {
       setBusy(false)
@@ -529,7 +487,7 @@ export function ForgotPasswordPage() {
       <form className="auth-form" onSubmit={submit}>
         <Input autoComplete="tel" label="Mobile number" name="phone" placeholder="+91 98765 43210" required />
         {error ? <FormError>{error}</FormError> : null}
-        <Button disabled={busy || !isSupabaseConfigured} type="submit">{busy ? 'Requesting code…' : 'Send reset code'}</Button>
+        <Button disabled={busy} type="submit">{busy ? 'Requesting code…' : 'Send reset code'}</Button>
       </form>
       <Link className="auth-back" to="/login"><ArrowLeft size={15} /> Back to sign in</Link>
     </AuthFrame>
@@ -563,19 +521,19 @@ function ResetPasswordForm({ phone }: { phone: string }) {
     }
 
     try {
-      const auth = getSupabaseClient().auth
-      const { error: verifyError } = await auth.verifyOtp({ phone, token, type: 'sms' })
-      if (verifyError) throw verifyError
-      const { error: updateError } = await auth.updateUser({ password })
-      if (updateError) throw updateError
+      const session = await apiRequest<AuthSession>('/auth/password-reset/verify', {
+        method: 'POST',
+        body: { phone, code: token, password },
+      })
+      saveAuthSession(session)
       clearResetPhone()
       const profile = await refreshProfile()
       if (profile?.role !== 'patient') {
-        await auth.signOut()
         throw new Error('Password reset could not be completed for this patient account.')
       }
       navigate('/patient', { replace: true })
     } catch (submitError) {
+      logAuthFailure('patient_password_reset', submitError)
       setError(submitError instanceof Error ? submitError.message : 'Password reset could not be completed.')
     } finally {
       setBusy(false)
@@ -590,7 +548,7 @@ function ResetPasswordForm({ phone }: { phone: string }) {
         <Input autoComplete="new-password" label="New password" minLength={8} name="password" type="password" required />
         <Input autoComplete="new-password" label="Confirm new password" minLength={8} name="confirm_password" type="password" required />
         {error ? <FormError>{error}</FormError> : null}
-        <Button disabled={busy || !isSupabaseConfigured} type="submit">{busy ? 'Updating password…' : 'Verify code and update password'}</Button>
+        <Button disabled={busy} type="submit">{busy ? 'Updating password…' : 'Verify code and update password'}</Button>
       </form>
       <button className="auth-back" onClick={() => navigate('/forgot-password')} type="button"><ArrowLeft size={15} /> Request another code</button>
     </AuthFrame>

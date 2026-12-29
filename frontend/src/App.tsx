@@ -489,9 +489,6 @@ function RoleAccess({
   if (status === 'loading') {
     return <main className="auth-page"><section aria-live="polite" className="auth-card"><p className="eyebrow">SECURE SIGN IN</p><h1>Checking your account…</h1><p className="auth-description">Verifying your session with SmartClinic.</p></section></main>
   }
-  if (status === 'unconfigured') {
-    return <main className="auth-page"><section className="auth-card"><p className="eyebrow">CONFIGURATION REQUIRED</p><h1>Authentication is not configured</h1><p className="auth-description">Set the Supabase URL and publishable anon key in <code>frontend/.env.local</code>, then restart the frontend.</p><Link className="button button--secondary button--medium" to="/">Clinic home</Link></section></main>
-  }
   if (status === 'unavailable') return <main className="auth-page"><UnavailableAuthNotice /></main>
   if (status === 'anonymous' || status === 'unregistered' || !profile) {
     const staffRoute = allowedRoles.some((role) => role !== 'patient')

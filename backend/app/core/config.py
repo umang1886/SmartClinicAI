@@ -16,7 +16,6 @@ class Settings:
     frontend_url: str
     database_url: str | None
     supabase_url: str | None
-    supabase_anon_key: str | None
     supabase_service_role_key: str | None = field(repr=False)
     sms_provider: str
     frontend_origins: tuple[str, ...] = ()
@@ -32,6 +31,9 @@ class Settings:
     voice_provider: str = "mock"
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = field(default=None, repr=False)
+    twilio_api_key_sid: str | None = None
+    twilio_api_key_secret: str | None = field(default=None, repr=False)
+    twilio_verify_service_sid: str | None = None
     twilio_sms_number: str | None = None
     twilio_voice_number: str | None = None
     twilio_whatsapp_number: str | None = None
@@ -40,6 +42,7 @@ class Settings:
     mistral_api_key: str | None = field(default=None, repr=False)
     mistral_model: str | None = None
     jobs_secret: str | None = field(default=None, repr=False)
+    jwt_signing_secret: str | None = field(default=None, repr=False)
 
 
 def _pharmacy_near_expiry_days() -> int:
@@ -66,7 +69,6 @@ def get_settings() -> Settings:
         frontend_origins=_frontend_origins(frontend_url, os.getenv("FRONTEND_URLS", "")),
         database_url=os.getenv("DATABASE_URL", "").strip() or None,
         supabase_url=os.getenv("SUPABASE_URL", "").strip().rstrip("/") or None,
-        supabase_anon_key=os.getenv("SUPABASE_ANON_KEY", "").strip() or None,
         supabase_service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip() or None,
         sms_provider=os.getenv("SMS_PROVIDER", "mock").strip().lower(),
         pharmacy_near_expiry_days=_pharmacy_near_expiry_days(),
@@ -81,6 +83,9 @@ def get_settings() -> Settings:
         voice_provider=os.getenv("VOICE_PROVIDER", "mock").strip().lower(),
         twilio_account_sid=os.getenv("TWILIO_ACCOUNT_SID", "").strip() or None,
         twilio_auth_token=os.getenv("TWILIO_AUTH_TOKEN", "").strip() or None,
+        twilio_api_key_sid=os.getenv("TWILIO_API_KEY_SID", "").strip() or None,
+        twilio_api_key_secret=os.getenv("TWILIO_API_KEY_SECRET", "").strip() or None,
+        twilio_verify_service_sid=os.getenv("TWILIO_VERIFY_SERVICE_SID", "").strip() or None,
         twilio_sms_number=os.getenv("TWILIO_SMS_NUMBER", "").strip() or None,
         twilio_voice_number=os.getenv("TWILIO_VOICE_NUMBER", "").strip() or None,
         twilio_whatsapp_number=(
@@ -98,4 +103,5 @@ def get_settings() -> Settings:
         mistral_api_key=os.getenv("MISTRAL_API_KEY", "").strip() or None,
         mistral_model=os.getenv("MISTRAL_MODEL", "").strip() or None,
         jobs_secret=os.getenv("JOBS_SECRET", "").strip() or None,
+        jwt_signing_secret=os.getenv("JWT_SIGNING_SECRET", "").strip() or None,
     )

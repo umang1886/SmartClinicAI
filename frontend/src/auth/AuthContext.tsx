@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { Session } from '@supabase/supabase-js'
-import { ApiError, apiRequest } from '../lib/api'
-import { isSupabaseConfigured, supabase } from '../lib/supabase'
+import { ApiError, apiRequest, authenticatedApiRequest } from '../lib/api'
+import { clearAuthSession, readAuthSession } from './session'
 
 export type UserRole = 'patient' | 'receptionist' | 'doctor' | 'lab_staff' | 'pharmacist'
 export type AuthProfile = {
@@ -12,7 +11,7 @@ export type AuthProfile = {
   patient_id: string | null
   patient_code: string | null
 }
-type AuthStatus = 'loading' | 'anonymous' | 'unregistered' | 'authenticated' | 'unavailable' | 'unconfigured'
+type AuthStatus = 'loading' | 'anonymous' | 'unregistered' | 'authenticated' | 'unavailable'
 type AuthContextValue = {
   profile: AuthProfile | null
   status: AuthStatus
@@ -29,102 +28,66 @@ function messageFromError(error: unknown) {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<AuthProfile | null>(null)
-  const [status, setStatus] = useState<AuthStatus>(isSupabaseConfigured ? 'loading' : 'unconfigured')
+  const [status, setStatus] = useState<AuthStatus>('loading')
   const [error, setError] = useState<string | null>(null)
   const profileRef = useRef<AuthProfile | null>(null)
 
-  const syncSession = useCallback(async (session: Session | null): Promise<AuthProfile | null> => {
-    if (!session) {
+  const refreshProfile = useCallback(async () => {
+    if (!readAuthSession()) {
       profileRef.current = null
       setProfile(null)
       setError(null)
       setStatus('anonymous')
       return null
     }
-
     if (!profileRef.current) setStatus('loading')
     try {
-      const currentProfile = await apiRequest<AuthProfile>('/auth/me', { accessToken: session.access_token })
+      const currentProfile = await authenticatedApiRequest<AuthProfile>('/auth/me')
       profileRef.current = currentProfile
       setProfile(currentProfile)
       setError(null)
       setStatus('authenticated')
       return currentProfile
     } catch (requestError) {
-      if (!(requestError instanceof ApiError && [401, 403].includes(requestError.status)) && profileRef.current) {
-        setError(messageFromError(requestError))
-        setStatus('authenticated')
-        return profileRef.current
-      }
-      profileRef.current = null
-      setProfile(null)
       if (requestError instanceof ApiError && requestError.status === 403) {
+        profileRef.current = null
+        setProfile(null)
         setError(requestError.message)
         setStatus('unregistered')
       } else if (requestError instanceof ApiError && requestError.status === 401) {
+        clearAuthSession()
+        profileRef.current = null
+        setProfile(null)
         setError('Your sign-in session has expired. Please sign in again.')
         setStatus('anonymous')
       } else {
         setError(messageFromError(requestError))
-        setStatus('unavailable')
+        setStatus(profileRef.current ? 'authenticated' : 'unavailable')
       }
-      return null
+      return profileRef.current
     }
   }, [])
 
-  const refreshProfile = useCallback(async () => {
-    if (!supabase) {
-      setStatus('unconfigured')
-      return null
-    }
-    const { data, error: sessionError } = await supabase.auth.getSession()
-    if (sessionError) {
-      setError(sessionError.message)
-      setStatus('unavailable')
-      return null
-    }
-    return syncSession(data.session)
-  }, [syncSession])
-
   useEffect(() => {
-    if (!supabase) {
-      setStatus('unconfigured')
-      return
-    }
-
-    let active = true
-    void supabase.auth.getSession().then(({ data, error: sessionError }) => {
-      if (!active) return
-      if (sessionError) {
-        setError(sessionError.message)
-        setStatus('unavailable')
-        return
-      }
-      void syncSession(data.session)
-    })
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      queueMicrotask(() => {
-        if (!active) return
-        if (event === 'TOKEN_REFRESHED' && session && profileRef.current) return
-        void syncSession(session)
-      })
-    })
-
-    return () => {
-      active = false
-      subscription.unsubscribe()
-    }
-  }, [syncSession])
+    void refreshProfile()
+  }, [refreshProfile])
 
   const signOut = useCallback(async () => {
-    if (!supabase) return
-    const { error: signOutError } = await supabase.auth.signOut()
-    if (signOutError) throw signOutError
-    profileRef.current = null
-    setProfile(null)
-    setError(null)
-    setStatus('anonymous')
+    const session = readAuthSession()
+    try {
+      if (session) {
+        await apiRequest<void>('/auth/logout', {
+          method: 'POST',
+          body: { refresh_token: session.refresh_token },
+        })
+      }
+    } finally {
+      clearAuthSession()
+      profileRef.current = null
+      setProfile(null)
+      setError(null)
+      setStatus('anonymous')
+    }
   }, [])
 
   const value = useMemo(

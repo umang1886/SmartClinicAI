@@ -8,14 +8,14 @@ Companion to `PRD.md` (requirements) and `IMPLEMENTATION_GUIDE.md` (build order)
 | Frontend | React + Vite + TypeScript + Tailwind CSS, React Router, TanStack Query, React Hook Form + Zod, lucide-react |
 | Backend | Python + FastAPI, Pydantic v2, SQLAlchemy 2 |
 | Database | Supabase Postgres |
-| Auth | Supabase Auth + SMS OTP provider |
+| Auth | Twilio Verify + backend-signed JWTs |
 | Files | Supabase Storage (private buckets) |
 | Report AI | Google Gemini API |
 | WhatsApp | Twilio WhatsApp API |
 | Voice | Twilio Voice (speech input/output) + Mistral AI |
 | Payments | Razorpay |
 | PDF | ReportLab |
-| Hosting | Vercel (frontend), Render (backend) |
+| Hosting | Vercel (frontend), Railway (backend) |
 | Code | GitHub |
 
 TypeScript, SQLAlchemy and the frontend libraries are additions to the PRD stack to reduce errors.
@@ -23,8 +23,7 @@ TypeScript, SQLAlchemy and the frontend libraries are additions to the PRD stack
 ## 2. Architecture
 ```
 Browser (React)
-  |-- Supabase Auth (session, OTP)
-  '-- FastAPI  (all business data and rules)
+  '-- FastAPI  (Twilio Verify, JWT sessions, all business data and rules)
          |-- Supabase Postgres
          |-- Supabase Storage
          '-- Gemini, Mistral, Twilio, Razorpay, SMS
@@ -34,6 +33,7 @@ Rules:
 2. The service-role key exists only on the backend.
 3. Enable Row Level Security on every table with no public policies, so the anon key cannot read data.
 4. Money, stock, billing flags and permissions are computed on the server.
+5. Authentication secrets and Twilio Verify credentials stay in backend environment variables; the browser receives only short-lived access JWTs and opaque refresh tokens.
 
 ## 3. Folder structure
 ```
@@ -43,7 +43,7 @@ smartclinic/
     components/ui/  Button, Input, Table, Modal, Badge, Toast, EmptyState
     layouts/        PatientLayout, StaffLayout
     features/       auth, patient, reception, doctor, lab, pharmacy
-    lib/            api client, supabase client, formatters
+    lib/            API client, formatters
     styles/         tokens.css
   backend/app/
     api/            one router per feature
@@ -61,25 +61,26 @@ smartclinic/
 
 ### 4.1 Patient registration
 1. `/register` collects the fields in AUTH-1. There is no role field.
-2. Frontend calls Supabase `signUp` with phone and password; Supabase sends the OTP.
-3. Patient enters the code; frontend calls `verifyOtp` and receives a session.
-4. Frontend calls `POST /auth/complete-registration` with the profile details.
-5. Backend checks the phone is verified, creates `profiles.role = 'patient'`, then either links an existing walk-in record with the same mobile or creates a new patient with a new Patient ID. The call is safe to repeat.
+2. Frontend calls `POST /auth/patient/register/start`; backend starts a Twilio Verify SMS.
+3. Patient submits the code, demographic details, and password to `POST /auth/patient/register/verify`. The backend accepts registration only when the Verify status is approved.
+4. Backend creates the patient profile, stores a scrypt password hash, links an existing walk-in record with the same mobile or creates a new patient ID, and returns a backend JWT session.
 
-Email is stored in the profile. Patients log in with mobile + password. Password reset uses a mobile OTP.
+Email is stored as contact information. Patients log in with mobile + password. Password reset sends and verifies a Twilio Verify code before replacing the hash and revoking existing refresh sessions. Existing Supabase-authenticated patients need to complete password reset once because their Supabase password hashes cannot be migrated.
 
 ### 4.2 Staff login
-1. `/staff/login` has role, email and password.
-2. `POST /auth/staff-login` signs in with Supabase, reads `profiles.role`, and returns the session only if it matches the selected role and the account is active.
-3. Otherwise return 401 "Incorrect email, password or role."
+1. Staff accounts are provisioned by the clinic, not public registration. Each active staff profile needs a unique mobile number in E.164 format.
+2. `/staff/login` collects role and mobile; the backend sends a Twilio Verify code only to an active profile for that role.
+3. The code check returns a JWT only after Twilio approves it and the profile role is confirmed from Postgres.
 
-The role dropdown is a convenience check. **Real security is that every API reads the role from the database**, never from the request or from user-editable metadata.
+The role dropdown is not authority. **Every API reads the role from the database**, never from the request or JWT metadata.
 
 ### 4.3 Guards
-- Backend dependency `require_role(*roles)` verifies the Supabase token, loads the profile and checks `is_active`.
+- Backend dependency `require_role(*roles)` verifies the HS256 access JWT, loads the profile and checks `is_active`.
+- Access JWTs expire after 15 minutes. Random refresh tokens are stored only as SHA-256 hashes, rotate on refresh, and expire after 30 days.
+- The database migration removes only the `profiles.id` foreign key to `auth.users`; existing profile UUIDs and dependent clinic records remain intact. Supabase Auth is no longer used for login.
 - Patient endpoints derive `patient_id` from the token (`/me/...`), never from the URL.
 - Frontend route guards redirect wrong roles to their own home. This is for usability only.
-- Rate limit login and OTP endpoints.
+- OTP sends enforce a 60-second cooldown; verification is purpose-bound, expires after 10 minutes, and allows at most five attempts. Twilio Verify also enforces its service-side protections.
 
 | Area | patient | receptionist | doctor | lab_staff | pharmacist |
 |---|---|---|---|---|---|

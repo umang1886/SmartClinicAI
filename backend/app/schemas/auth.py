@@ -1,4 +1,3 @@
-import re
 from datetime import date
 from typing import Literal
 from uuid import UUID
@@ -29,19 +28,35 @@ class RegistrationCompletionRequest(BaseModel):
         return value
 
 
-class StaffLoginRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class PhoneRequest(BaseModel):
+    phone: str = Field(pattern=r"^\+[1-9]\d{7,14}$")
 
-    role: StaffRole
-    email: EmailStr
+
+class PatientRegistrationVerifyRequest(RegistrationCompletionRequest):
+    phone: str = Field(pattern=r"^\+[1-9]\d{7,14}$")
+    code: str = Field(pattern=r"^\d{4,10}$")
+    password: str = Field(min_length=8, max_length=256)
+
+
+class PatientLoginRequest(PhoneRequest):
     password: str = Field(min_length=1, max_length=256)
 
 
-class StaffLoginResponse(BaseModel):
-    access_token: str
-    refresh_token: str
-    expires_in: int
-    token_type: str
+class StaffOtpRequest(PhoneRequest):
+    role: StaffRole
+
+
+class StaffOtpVerifyRequest(StaffOtpRequest):
+    code: str = Field(pattern=r"^\d{4,10}$")
+
+
+class PasswordResetRequest(PhoneRequest):
+    code: str = Field(pattern=r"^\d{4,10}$")
+    password: str = Field(min_length=8, max_length=256)
+
+
+class RefreshSessionRequest(BaseModel):
+    refresh_token: str = Field(min_length=32, max_length=256)
 
 
 class AuthMeResponse(BaseModel):
@@ -53,29 +68,17 @@ class AuthMeResponse(BaseModel):
     patient_code: str | None = None
 
 
-class RegistrationCompletionResponse(BaseModel):
+class OtpStartResponse(BaseModel):
+    masked_phone: str
+    resend_after_seconds: int
+
+
+class AuthSessionResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    expires_in: int
+    token_type: str
     profile: AuthMeResponse
-    patient_code: str
-
-
-class SupabaseAuthUser(BaseModel):
-    id: UUID
-    phone: str | None = None
-    phone_confirmed_at: str | None = None
-
-    @field_validator("phone")
-    @classmethod
-    def normalize_verified_phone(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        phone = value.strip()
-        if not phone:
-            return None
-        if re.fullmatch(r"[1-9]\d{7,14}", phone):
-            return f"+{phone}"
-        if re.fullmatch(r"\+[1-9]\d{7,14}", phone):
-            return phone
-        raise ValueError("The verified phone number must use international format.")
 
 
 class AuthProfile(BaseModel):

@@ -10,12 +10,10 @@ export type RegistrationDraft = {
 }
 
 const registrationKey = 'smartclinic.registration'
-const registrationVerifiedKey = 'smartclinic.registration.verified'
 const resetPhoneKey = 'smartclinic.password-reset.phone'
 
 export function saveRegistrationDraft(draft: RegistrationDraft) {
   sessionStorage.setItem(registrationKey, JSON.stringify(draft))
-  sessionStorage.removeItem(registrationVerifiedKey)
 }
 
 export function readRegistrationDraft(): RegistrationDraft | null {
@@ -39,21 +37,8 @@ export function readRegistrationDraft(): RegistrationDraft | null {
   return null
 }
 
-export function markRegistrationVerified() {
-  sessionStorage.setItem(registrationVerifiedKey, 'true')
-}
-
-export function clearRegistrationVerified() {
-  sessionStorage.removeItem(registrationVerifiedKey)
-}
-
-export function isRegistrationVerified() {
-  return sessionStorage.getItem(registrationVerifiedKey) === 'true'
-}
-
 export function clearRegistrationDraft() {
   sessionStorage.removeItem(registrationKey)
-  sessionStorage.removeItem(registrationVerifiedKey)
 }
 
 export function saveResetPhone(phone: string) {
