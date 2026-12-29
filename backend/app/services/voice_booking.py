@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.errors import APIError
 from app.services.appointments import INDIA_TIME, appointment_conflict, available_slots, validate_slot
 from app.services.communications import parse_voice_utterance, send_whatsapp_message
+from app.services.notifications import schedule_appointment_notifications
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,12 @@ VOICE_SPEECH_MODELS = {
     "hi": "experimental_conversations",
 }
 
+VOICE_SPEECH_HINTS = {
+    "en": ("doctor", "appointment", "tomorrow", "next week", "yes", "no", "one", "two", "three"),
+    "hi": ("डॉक्टर", "अपॉइंटमेंट", "कल", "परसों", "हाँ", "जी हाँ", "नहीं", "एक", "दो", "तीन"),
+    "gu": ("ડૉક્ટર", "એપોઇન્ટમેન્ટ", "કાલે", "પરમદિવસે", "હા", "ના", "એક", "બે", "ત્રણ"),
+}
+
 VOICE_PROMPTS: dict[str, dict[str, str]] = {
     "en": {
         "language_menu": (
@@ -41,6 +48,7 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
         ),
         "language_retry": "Sorry, I didn't get that. For English, press 1. Hindi, press 2. Gujarati, press 3.",
         "language_failed": "I couldn't hear your language choice. Please call again. Goodbye.",
+        "no_input_retry": "I didn't hear that. Please say it again, a little louder and closer to the phone.",
         "welcome": (
             "Hi, this is SmartClinic calling to help with an appointment. "
             "Which doctor would you like to see? You can tell me their name or the kind of doctor you need."
@@ -65,9 +73,8 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
             "Thank you for calling SmartClinic. Goodbye."
         ),
         "slot_taken": "I'm sorry, that time was just taken. Let's try another date.",
-        "parser_error": (
-            "I'm sorry, I'm having trouble understanding that right now. "
-            "Please try again later or use the patient portal. Goodbye."
+        "parser_retry": (
+            "I'm sorry, I couldn't process that. Please say the doctor's name or the kind of doctor you need once more."
         ),
         "no_input": "I didn't hear a response. Please use the SmartClinic patient portal. Goodbye.",
         "session_ended": "This booking session has ended. Please call again or use the patient portal. Goodbye.",
@@ -79,6 +86,7 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
     },
     "hi": {
         "language_failed": "माफ़ कीजिए, आपकी भाषा का विकल्प समझ नहीं आया। कृपया दोबारा कॉल करें। नमस्ते।",
+        "no_input_retry": "मुझे आपकी आवाज़ सुनाई नहीं दी। कृपया फ़ोन के पास और थोड़ा ज़ोर से फिर से बोलिए।",
         "welcome": (
             "नमस्ते, यह स्मार्टक्लिनिक से कॉल है। "
             "मैं आपकी अपॉइंटमेंट बुक करने में खुशी से मदद करूँगा। "
@@ -107,9 +115,8 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
             "स्मार्टक्लिनिक में कॉल करने के लिए धन्यवाद। नमस्ते।"
         ),
         "slot_taken": "माफ़ कीजिए, वह समय अभी-अभी भर गया। आइए, कोई दूसरी तारीख देखते हैं।",
-        "parser_error": (
-            "माफ़ कीजिए, अभी आपकी बात समझने में समस्या हो रही है। "
-            "कृपया बाद में फिर कोशिश करें या पेशेंट पोर्टल का उपयोग करें। नमस्ते।"
+        "parser_retry": (
+            "माफ़ कीजिए, मैं आपकी बात समझ नहीं पाया। कृपया डॉक्टर का नाम या डॉक्टर का प्रकार एक बार फिर बताइए।"
         ),
         "no_input": "मुझे आपकी आवाज़ सुनाई नहीं दी। कृपया पेशेंट पोर्टल का उपयोग करें। नमस्ते।",
         "session_ended": "यह बुकिंग कॉल समाप्त हो गई है। कृपया दोबारा कॉल करें या पेशेंट पोर्टल का उपयोग करें।",
@@ -121,6 +128,7 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
     },
     "gu": {
         "language_failed": "માફ કરશો, તમારી ભાષાની પસંદગી સમજાઈ નહીં. કૃપા કરીને ફરીથી ફોન કરો. આવજો.",
+        "no_input_retry": "તમારો અવાજ સંભળાયો નહીં. કૃપા કરીને ફોનની નજીક આવીને થોડું મોટેથી ફરીથી કહેશો?",
         "welcome": (
             "નમસ્તે, આ સ્માર્ટક્લિનિક તરફથી ફોન છે. "
             "તમારી એપોઇન્ટમેન્ટ બુક કરવામાં હું ખુશીથી મદદ કરીશ. "
@@ -149,9 +157,8 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
             "સ્માર્ટક્લિનિકમાં ફોન કરવા બદલ આભાર. આવજો."
         ),
         "slot_taken": "માફ કરશો, એ સમય હમણાં જ ભરાઈ ગયો. ચાલો, બીજી તારીખ તપાસીએ.",
-        "parser_error": (
-            "માફ કરશો, અત્યારે તમારી વાત સમજવામાં મુશ્કેલી થઈ રહી છે. "
-            "કૃપા કરીને પછીથી ફરી પ્રયાસ કરો અથવા પેશન્ટ પોર્ટલનો ઉપયોગ કરો. આવજો."
+        "parser_retry": (
+            "માફ કરશો, તમારી વાત સમજી શક્યો નહીં. કૃપા કરીને ડૉક્ટરનું નામ અથવા ડૉક્ટરનો પ્રકાર ફરીથી કહેશો?"
         ),
         "no_input": "તમારો જવાબ સંભળાયો નહીં. કૃપા કરીને પેશન્ટ પોર્ટલનો ઉપયોગ કરો. આવજો.",
         "session_ended": "આ બુકિંગ કૉલ પૂરો થયો છે. કૃપા કરીને ફરીથી ફોન કરો અથવા પેશન્ટ પોર્ટલનો ઉપયોગ કરો.",
@@ -195,7 +202,12 @@ def _say(message: str, language: str = "en") -> str:
     return ET.tostring(response, encoding="unicode")
 
 
-def _gather(message: str, action_url: str, language: str = "en") -> str:
+def _gather(
+    message: str,
+    action_url: str,
+    language: str = "en",
+    hints: list[str] | None = None,
+) -> str:
     response = ET.Element("Response")
     voice = _voice_language(language)
     gather_attributes = {
@@ -204,12 +216,23 @@ def _gather(message: str, action_url: str, language: str = "en") -> str:
         "language": voice["locale"],
         "method": "POST",
         "speechTimeout": "5",
-        "timeout": "5",
+        "timeout": "10",
         "actionOnEmptyResult": "true",
     }
     speech_model = VOICE_SPEECH_MODELS.get(language)
     if speech_model:
         gather_attributes["speechModel"] = speech_model
+    recognized_hints = list(VOICE_SPEECH_HINTS.get(language, VOICE_SPEECH_HINTS["en"]))
+    recognized_hints.extend(hints or [])
+    recognized_hints = list(
+        dict.fromkeys(
+            hint.strip().replace(",", " ")
+            for hint in recognized_hints
+            if hint.strip() and len(hint.strip()) <= 100
+        )
+    )[:500]
+    if recognized_hints:
+        gather_attributes["hints"] = ",".join(recognized_hints)
     gather = ET.SubElement(
         response,
         "Gather",
@@ -314,6 +337,42 @@ def _find_doctors(db: Session, doctor_name: str | None, speciality: str | None) 
     return []
 
 
+def _doctor_speech_hints(
+    db: Session,
+    doctors: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    if doctors is None:
+        doctors = [
+            dict(row)
+            for row in db.execute(
+                text(
+                    """
+                    select profile.full_name, doctor.speciality
+                    from public.doctors as doctor
+                    join public.profiles as profile on profile.id = doctor.user_id
+                    where profile.is_active = true
+                    order by profile.full_name
+                    limit 100
+                    """
+                )
+            ).mappings().all()
+        ]
+    hints: list[str] = []
+    for doctor in doctors:
+        name = str(doctor.get("full_name") or doctor.get("name", "")).strip()
+        speciality = str(doctor.get("speciality", "")).strip()
+        if name:
+            spoken_name = name
+            for prefix in ("Dr. ", "Dr "):
+                if name.casefold().startswith(prefix.casefold()):
+                    spoken_name = name[len(prefix):].strip()
+                    break
+            hints.extend((name, f"Dr. {spoken_name}"))
+        if speciality:
+            hints.append(speciality)
+    return hints
+
+
 def _retry_or_end(
     db: Session,
     session_id: UUID,
@@ -322,6 +381,7 @@ def _retry_or_end(
     action_url: str,
     message: str,
     language: str = "en",
+    hints: list[str] | None = None,
 ) -> str:
     attempts = int(state.get("attempts", 0)) + 1
     if attempts >= 2:
@@ -332,7 +392,7 @@ def _retry_or_end(
     state["attempts"] = attempts
     _save_session(db, session_id, state)
     db.commit()
-    return _gather(message, action_url, language)
+    return _gather(message, action_url, language, hints)
 
 
 def handle_booking_voice_turn(
@@ -405,13 +465,50 @@ def handle_booking_voice_turn(
         state["attempts"] = 0
         _save_session(db, session_id, state, "in_progress")
         db.commit()
-        return _gather(_prompt(language, "welcome"), action_url, language)
+        return _gather(
+            _prompt(language, "welcome"),
+            action_url,
+            language,
+            _doctor_speech_hints(db),
+        )
+    if not speech.strip():
+        step = state.get("step", "doctor")
+        hints = None
+        if step == "doctor":
+            hints = _doctor_speech_hints(db)
+        elif step == "doctor_choice":
+            hints = _doctor_speech_hints(db, state.get("doctor_choices", []))
+        return _retry_or_end(
+            db,
+            session_id,
+            patient_id,
+            state,
+            action_url,
+            _prompt(language, "no_input_retry"),
+            language,
+            hints,
+        )
     try:
         intent = parse_voice_utterance(speech, language)
     except APIError as error:
         logger.warning("Voice booking parser failed with code %s.", error.detail.get("code", "VOICE_ERROR"))
         db.rollback()
-        return _say(_prompt(language, "parser_error"), language)
+        step = state.get("step", "doctor")
+        hints = None
+        if step == "doctor":
+            hints = _doctor_speech_hints(db)
+        elif step == "doctor_choice":
+            hints = _doctor_speech_hints(db, state.get("doctor_choices", []))
+        return _retry_or_end(
+            db,
+            session_id,
+            patient_id,
+            state,
+            action_url,
+            _prompt(language, "parser_retry"),
+            language,
+            hints,
+        )
 
     step = state.get("step", "doctor")
     logger.info(
@@ -431,6 +528,7 @@ def handle_booking_voice_turn(
                 db, session_id, patient_id, state, action_url,
                 _prompt(language, "doctor_missing"),
                 language,
+                _doctor_speech_hints(db),
             )
         if len(candidates) > 1:
             state["step"] = "doctor_choice"
@@ -442,7 +540,12 @@ def handle_booking_voice_turn(
             doctors = ", ".join(f"Dr. {candidate['full_name']}" for candidate in candidates[:3])
             _save_session(db, session_id, state)
             db.commit()
-            return _gather(_prompt(language, "doctors_found", doctors=doctors), action_url, language)
+            return _gather(
+                _prompt(language, "doctors_found", doctors=doctors),
+                action_url,
+                language,
+                _doctor_speech_hints(db, candidates[:3]),
+            )
         state["doctor_id"] = str(candidates[0]["id"])
         state["doctor_name"] = str(candidates[0]["full_name"])
         state["step"] = "date"
@@ -467,6 +570,7 @@ def handle_booking_voice_turn(
                 db, session_id, patient_id, state, action_url,
                 _prompt(language, "doctor_missing"),
                 language,
+                _doctor_speech_hints(db, choices),
             )
         state["doctor_id"] = selected["id"]
         state["doctor_name"] = selected["name"]
@@ -572,6 +676,7 @@ def handle_booking_voice_turn(
                     "starts_at": starts_at,
                 },
             ).scalar_one()
+            schedule_appointment_notifications(db, appointment_id)
         except APIError as error:
             if error.detail.get("code") not in {"SLOT_FULL", "SLOT_TAKEN", "SLOT_UNAVAILABLE", "SLOT_NOT_FOUND"}:
                 raise

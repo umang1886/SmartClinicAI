@@ -27,7 +27,7 @@ from app.schemas.doctor import (
     VisitComplete,
 )
 from app.services.appointments import INDIA_TIME
-from app.services.notifications import schedule_follow_up_reminder
+from app.services.notifications import cancel_appointment_notifications, schedule_follow_up_reminder
 from app.services.visits import recompute_visit_status
 
 router = APIRouter(prefix="/doctor", tags=["doctor"])
@@ -726,6 +726,7 @@ def complete_doctor_visit(
         },
     )
     if visit["appointment_id"] is not None:
+        cancel_appointment_notifications(db, visit["appointment_id"], reminders_only=True)
         appointment_status = db.execute(
             text(
                 """

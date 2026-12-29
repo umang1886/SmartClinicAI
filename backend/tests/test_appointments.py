@@ -373,6 +373,7 @@ class AppointmentTests(unittest.TestCase):
         with (
             patch("app.api.patient.validate_slot", return_value=payload.starts_at),
             patch("app.api.patient._appointment_response", return_value=appointment),
+            patch("app.api.patient.schedule_appointment_notifications"),
             self.assertRaises(APIError) as error,
         ):
             create_patient_appointment(payload, profile, database)  # type: ignore[arg-type]

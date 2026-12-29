@@ -26,6 +26,7 @@ from app.schemas.laboratory import PatientReport, SignedReportURL
 from app.services.appointments import appointment_conflict, available_slots, slot_availability, validate_slot
 from app.services.ai_reports import build_report_explanation, extract_sanitized_report_text
 from app.services.gemini import configured_gemini_model, explain_sanitized_report
+from app.services.notifications import schedule_appointment_notifications
 from app.services.storage import SIGNED_URL_TTL_SECONDS, create_signed_url, download_report_pdf
 
 router = APIRouter(tags=["patient"])
@@ -434,6 +435,7 @@ def create_patient_appointment(
             },
         ).scalar_one()
         appointment = _appointment_response(db, appointment_id)
+        schedule_appointment_notifications(db, appointment_id)
         db.commit()
         return appointment
     except IntegrityError as error:

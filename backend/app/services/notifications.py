@@ -1,6 +1,6 @@
 import json
 import logging
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -93,7 +93,7 @@ def queue_lab_report_notification(
                 jsonb_build_object('notification_id', :notification_id),
                 now()
             )
-            on conflict (idempotency_key) do nothing
+            on conflict (idempotency_key) where idempotency_key is not null do nothing
             """
         ),
         {
@@ -102,6 +102,166 @@ def queue_lab_report_notification(
         },
     )
     return True
+
+
+def _queue_appointment_notification(
+    db: Session,
+    appointment_id: UUID,
+    template: str,
+    idempotency_key: str,
+    starts_at: datetime,
+    run_at: datetime,
+    patient_id: UUID,
+) -> None:
+    notification_id = db.execute(
+        text(
+            """
+            insert into public.notifications (
+                patient_id, channel, template, status, payload, idempotency_key
+            )
+            values (
+                :patient_id,
+                'whatsapp',
+                :template,
+                'queued',
+                cast(:payload as jsonb),
+                :idempotency_key
+            )
+            on conflict (idempotency_key) where idempotency_key is not null do update
+            set status = 'queued',
+                payload = excluded.payload,
+                provider_message_id = null,
+                sent_at = null,
+                updated_at = now()
+            where public.notifications.status = 'cancelled'
+            returning id
+            """
+        ),
+        {
+            "patient_id": patient_id,
+            "template": template,
+            "payload": json.dumps(
+                {
+                    "appointment_id": str(appointment_id),
+                    "starts_at": starts_at.astimezone(timezone.utc).isoformat(),
+                }
+            ),
+            "idempotency_key": idempotency_key,
+        },
+    ).scalar_one_or_none()
+    if notification_id is None:
+        return
+    db.execute(
+        text(
+            """
+            insert into public.jobs (idempotency_key, type, payload, run_at)
+            values (
+                :idempotency_key,
+                'notification_delivery',
+                jsonb_build_object('notification_id', :notification_id),
+                :run_at
+            )
+            on conflict (idempotency_key) do update
+            set status = 'pending', attempts = 0, last_error = null,
+                completed_at = null, run_at = excluded.run_at, updated_at = now()
+            where public.jobs.status in ('cancelled', 'failed')
+            """
+        ),
+        {
+            "idempotency_key": f"notification:{notification_id}",
+            "notification_id": notification_id,
+            "run_at": run_at,
+        },
+    )
+
+
+def cancel_appointment_notifications(
+    db: Session,
+    appointment_id: UUID,
+    *,
+    reminders_only: bool = False,
+) -> None:
+    template_filter = (
+        "template = 'appointment_reminder'"
+        if reminders_only
+        else "template in ('appointment_confirmation', 'appointment_reminder')"
+    )
+    db.execute(
+        text(
+            f"""
+            with cancelled_notifications as (
+                update public.notifications
+                set status = 'cancelled', updated_at = now()
+                where channel = 'whatsapp'
+                  and {template_filter}
+                  and payload->>'appointment_id' = :appointment_id
+                  and status = 'queued'
+                returning id
+            )
+            update public.jobs
+            set status = 'cancelled', updated_at = now()
+            where type = 'notification_delivery'
+              and status = 'pending'
+              and payload->>'notification_id' in (
+                  select id::text from cancelled_notifications
+              )
+            """
+        ),
+        {"appointment_id": str(appointment_id)},
+    )
+
+
+def schedule_appointment_notifications(
+    db: Session,
+    appointment_id: UUID,
+    *,
+    now: datetime | None = None,
+) -> None:
+    cancel_appointment_notifications(db, appointment_id, reminders_only=True)
+    appointment = db.execute(
+        text(
+            """
+            select appointment.patient_id, appointment.starts_at, appointment.status,
+                   patient.consent_whatsapp
+            from public.appointments as appointment
+            join public.patients as patient on patient.id = appointment.patient_id
+            where appointment.id = :appointment_id
+            """
+        ),
+        {"appointment_id": appointment_id},
+    ).mappings().one_or_none()
+    if appointment is None or appointment["status"] != "confirmed" or not appointment["consent_whatsapp"]:
+        return
+
+    starts_at = appointment["starts_at"]
+    if starts_at.tzinfo is None or starts_at.utcoffset() is None:
+        raise ValueError("Appointment start time must include a timezone.")
+    starts_at_utc = starts_at.astimezone(timezone.utc)
+    starts_at_india = starts_at_utc.astimezone(INDIA_TIME)
+    current_time = (now or datetime.now(INDIA_TIME)).astimezone(INDIA_TIME)
+    patient_id = appointment["patient_id"]
+    _queue_appointment_notification(
+        db,
+        appointment_id,
+        "appointment_confirmation",
+        f"appointment-confirmation:{appointment_id}",
+        starts_at_utc,
+        current_time,
+        patient_id,
+    )
+
+    reminder_at = starts_at_india - timedelta(hours=2)
+    if reminder_at > current_time:
+        reminder_key_time = starts_at_utc.strftime("%Y%m%dT%H%M%SZ")
+        _queue_appointment_notification(
+            db,
+            appointment_id,
+            "appointment_reminder",
+            f"appointment-reminder:{appointment_id}:{reminder_key_time}",
+            starts_at_utc,
+            reminder_at,
+            patient_id,
+        )
 
 
 def schedule_follow_up_reminder(

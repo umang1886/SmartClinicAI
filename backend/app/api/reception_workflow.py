@@ -26,6 +26,7 @@ from app.schemas.reception import (
     VisitCheckInResponse,
 )
 from app.services.appointments import INDIA_TIME, _scheduled_slot
+from app.services.notifications import cancel_appointment_notifications
 
 router = APIRouter(prefix="/reception", tags=["reception"])
 reception_role = require_role("receptionist")
@@ -86,6 +87,7 @@ def check_in_patient(
 ) -> VisitCheckInResponse:
     appointment_id = payload.appointment_id
     if appointment_id is not None:
+        cancel_appointment_notifications(db, appointment_id, reminders_only=True)
         appointment = db.execute(
             text(
                 """

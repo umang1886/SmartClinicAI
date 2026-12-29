@@ -90,7 +90,8 @@ MISTRAL_MODEL=
 TWILIO_ACCOUNT_SID=
 TWILIO_AUTH_TOKEN=
 TWILIO_VOICE_NUMBER=
-TWILIO_WHATSAPP_NUMBER=
+TWILIO_WHATSAPP_NUMBER=whatsapp:+14155238886
+TWILIO_WHATSAPP_APPOINTMENT_TEMPLATE_SID=HXb5b62575e6e4ff6129ad7c8efe1f983e
 RAZORPAY_KEY_ID=
 RAZORPAY_KEY_SECRET=
 RAZORPAY_WEBHOOK_SECRET=
@@ -165,13 +166,15 @@ Each phase has tasks, a prompt and a check. Do not move on until the check passe
 - **Check:** flags match the printed ranges on at least three sample reports; missing range shows "Not flagged"; text inside a PDF cannot change the AI's rules.
 
 ### Phase 10: WhatsApp, voice booking and reminders
-- Apply `20261228120000_voice_booking_state.sql`; it adds session state for voice calls and idempotency keys for notification delivery.
+- Apply `20261228120000_voice_booking_state.sql` and `20261229170000_appointment_whatsapp_notifications.sql`; they add voice session state, notification idempotency, and a cancelled notification status.
 - Patient profile communication consents can be changed at any time. Automated calls require call consent; WhatsApp reminders and updates require WhatsApp consent. Call speech is sent to Mistral for parsing and is not stored by SmartClinic.
-- Booking calls begin with a keypad language choice: English, Hindi, or Gujarati. The selected Twilio speech-recognition and text-to-speech locale is retained for the session; English and Hindi use Twilio's conversational speech model, and Gujarati uses Twilio's locale-default model. Mistral accepts transliterated and English-mixed Hindi/Gujarati transcripts and returns structured booking fields; it never books without explicit confirmation. Voice logs report speech presence and recognition confidence without recording transcript text.
-- Development uses `WHATSAPP_PROVIDER=mock` and `VOICE_PROVIDER=mock`. For Twilio, set `WHATSAPP_PROVIDER=twilio`, `VOICE_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VOICE_NUMBER`, and `TWILIO_WHATSAPP_NUMBER`. Set `MISTRAL_API_KEY` and `MISTRAL_MODEL` for live voice booking.
+- Booking calls begin with a keypad language choice: English, Hindi, or Gujarati. The selected Twilio speech-recognition and text-to-speech locale is retained for the session; English and Hindi use Twilio's conversational speech model, and Gujarati uses Twilio's locale-default model. The Gather includes doctor/speciality hints, allows callers ten seconds to start speaking, and retries empty input or parser errors once. Mistral accepts transliterated and English-mixed Hindi/Gujarati transcripts and returns structured booking fields; it never books without explicit confirmation. Voice logs report speech presence, Twilio confidence, and parsed-field presence without recording transcript text.
+- Development uses `WHATSAPP_PROVIDER=mock` and `VOICE_PROVIDER=mock`. For Railway, set `WHATSAPP_PROVIDER=twilio`, `VOICE_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VOICE_NUMBER`, and `TWILIO_WHATSAPP_NUMBER=whatsapp:+14155238886`. Keep the account SID and auth token in Railway Variables only; never commit them or put them in the frontend. The Sandbox Appointment Reminder Content SID is configured by default; set `TWILIO_WHATSAPP_APPOINTMENT_TEMPLATE_SID` only when overriding it. Set `MISTRAL_API_KEY` and `MISTRAL_MODEL` for live voice booking.
+- Activate the Twilio WhatsApp Sandbox and have each test patient join it from WhatsApp. The Sandbox accepts only its approved templates and only joined recipients. The appointment messages use its Appointment Reminder template, placing the appointment date/time, patient name, and doctor name in the template variables. Production use requires a registered sender and approved template.
+- A confirmed booking with WhatsApp consent queues a confirmation immediately and a reminder exactly two hours before the appointment in Asia/Kolkata time. The existing external job runner sends queued jobs, so schedule it at least once per minute for near-immediate confirmation delivery. Reschedule cancels the old pending reminder and schedules a new one; cancellation, check-in, and completion cancel pending reminders. A booking made less than two hours before its time gets a confirmation but no past-due reminder.
 - For real Twilio callbacks, set `PUBLIC_API_URL` to the public API origin (use an HTTPS tunnel in development) and configure a strong `JOBS_SECRET`. Callbacks are signature-verified. Use the Twilio WhatsApp sandbox for development; production-initiated WhatsApp messages need approved templates.
 - `POST /api/v1/internal/jobs/run` with the `X-Jobs-Secret` header processes due jobs. Configure an external cron. Follow-up reminders are scheduled for 9 AM IST the day before; unanswered calls retry once after 30 minutes and then use WhatsApp only with consent.
-- **Check:** consent is enforced; each language selection produces the matching Twilio locale and supported recognition model; Railway logs distinguish empty/low-confidence recognition from unparsed booking details without exposing speech text; a voice booking is created only after an explicit "yes"; two unclear attempts end politely; reminder jobs are idempotent and do not send twice.
+- **Check:** consent is enforced; each language selection produces the matching Twilio locale and supported recognition model; Railway logs distinguish empty/low-confidence recognition from unparsed booking details without exposing speech text; a voice booking is created only after an explicit "yes"; two unclear attempts end politely; one appointment confirmation and one reminder are queued per appointment/time; reschedule and cancellation invalidate the old reminder.
 
 ### Phase 11: Quality and deployment
 - Empty, loading and error states; mobile check of patient pages; keyboard check; security checklist (SOLUTION 9); full end-to-end test.

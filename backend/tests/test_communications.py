@@ -56,6 +56,7 @@ class RecordingSession:
         self.parameters: list[object] = []
         self.commits = 0
         self.rollbacks = 0
+        self.inserted_appointment_id = uuid4()
 
     def execute(self, statement: object, parameters: object = None) -> Result:
         query = str(statement)
@@ -68,7 +69,7 @@ class RecordingSession:
         if len(self.statements) == 1 and "consent_whatsapp from public.patients" in query:
             return Result(scalar=self.first_scalar)
         if "insert into public.appointments" in query:
-            return Result(scalar=uuid4())
+            return Result(scalar=self.inserted_appointment_id)
         if "returning id" in query:
             return Result(scalar=uuid4())
         return Result()
@@ -78,6 +79,49 @@ class RecordingSession:
 
     def rollback(self) -> None:
         self.rollbacks += 1
+
+
+class AppointmentNotificationSession:
+    def __init__(self, appointment: dict[str, object]) -> None:
+        self.appointment = appointment
+        self.statements: list[str] = []
+        self.parameters: list[object] = []
+        self.notification_ids = [uuid4(), uuid4()]
+
+    def execute(self, statement: object, parameters: object = None) -> Result:
+        query = str(statement)
+        self.statements.append(query)
+        self.parameters.append(parameters)
+        if "select appointment.patient_id" in query:
+            return Result(row=self.appointment)
+        if "insert into public.notifications" in query:
+            return Result(scalar=self.notification_ids.pop(0))
+        return Result()
+
+
+class AppointmentDispatchSession:
+    def __init__(
+        self,
+        notification: dict[str, object],
+        appointment: dict[str, object],
+    ) -> None:
+        self.notification = notification
+        self.appointment = appointment
+        self.statements: list[str] = []
+        self.parameters: list[object] = []
+
+    def execute(self, statement: object, parameters: object = None) -> Result:
+        query = str(statement)
+        self.statements.append(query)
+        self.parameters.append(parameters)
+        if "from public.notifications as notification" in query:
+            return Result(row=self.notification)
+        if "from public.appointments as appointment" in query:
+            return Result(row=self.appointment)
+        return Result()
+
+    def commit(self) -> None:
+        return None
 
 
 class ConsentUpdateSession:
@@ -135,6 +179,40 @@ class CommunicationTests(unittest.TestCase):
         self.assertTrue(message_id.startswith("mock-"))
         self.assertNotIn("Synthetic private message", logs.output[0])
         self.assertNotIn("+919876543210", logs.output[0])
+
+    def test_whatsapp_template_uses_sandbox_sender_and_content_variables(self) -> None:
+        with (
+            patch.object(
+                communications,
+                "get_settings",
+                return_value=SimpleNamespace(
+                    whatsapp_provider="twilio",
+                    app_env="production",
+                    twilio_account_sid="AC-test",
+                    twilio_auth_token="test-token",
+                    twilio_whatsapp_number="whatsapp:+14155238886",
+                ),
+            ),
+            patch.object(communications, "_twilio_request", return_value="SM123") as request,
+        ):
+            result = communications.send_whatsapp_message(
+                "+919876543210",
+                "",
+                template="appointment_confirmation",
+                content_sid="HX-template",
+                content_variables={"1": "29 December 2026", "2": "9:00 AM IST"},
+            )
+
+        payload = request.call_args.args[1]
+        self.assertEqual(result, "SM123")
+        self.assertEqual(payload["From"], "whatsapp:+14155238886")
+        self.assertEqual(payload["To"], "whatsapp:+919876543210")
+        self.assertEqual(payload["ContentSid"], "HX-template")
+        self.assertEqual(
+            json.loads(str(payload["ContentVariables"])),
+            {"1": "29 December 2026", "2": "9:00 AM IST"},
+        )
+        self.assertNotIn("Body", payload)
 
     def test_mock_lab_otp_is_visible_at_default_uvicorn_log_level(self) -> None:
         db = RecordingSession()
@@ -316,6 +394,172 @@ class CommunicationTests(unittest.TestCase):
         self.assertEqual(params["run_at"], datetime(2027, 1, 4, 9, 0, tzinfo=ZoneInfo("Asia/Kolkata")))
         self.assertEqual(params["idempotency_key"], f"follow-up:{visit_id}:2027-01-05")
 
+    def test_appointment_confirmation_and_two_hour_reminder_are_idempotently_queued(self) -> None:
+        appointment_id = uuid4()
+        patient_id = uuid4()
+        starts_at = datetime(2027, 1, 5, 15, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+        current = datetime(2027, 1, 5, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+        db = AppointmentNotificationSession(
+            {
+                "patient_id": patient_id,
+                "starts_at": starts_at,
+                "status": "confirmed",
+                "consent_whatsapp": True,
+            }
+        )
+
+        notifications.schedule_appointment_notifications(
+            db,  # type: ignore[arg-type]
+            appointment_id,
+            now=current,
+        )
+
+        notification_inserts = [
+            (query, params)
+            for query, params in zip(db.statements, db.parameters)
+            if "insert into public.notifications" in query
+        ]
+        job_inserts = [
+            params
+            for query, params in zip(db.statements, db.parameters)
+            if "insert into public.jobs" in query and isinstance(params, dict)
+        ]
+        self.assertEqual(len(notification_inserts), 2)
+        self.assertEqual(len(job_inserts), 2)
+        self.assertTrue(
+            all(
+                "where idempotency_key is not null" in query
+                for query, _ in notification_inserts
+            )
+        )
+        confirmation_params = notification_inserts[0][1]
+        reminder_params = notification_inserts[1][1]
+        assert isinstance(confirmation_params, dict)
+        assert isinstance(reminder_params, dict)
+        self.assertEqual(confirmation_params["template"], "appointment_confirmation")
+        self.assertEqual(reminder_params["template"], "appointment_reminder")
+        self.assertEqual(
+            confirmation_params["idempotency_key"],
+            f"appointment-confirmation:{appointment_id}",
+        )
+        self.assertTrue(str(reminder_params["idempotency_key"]).startswith(f"appointment-reminder:{appointment_id}:"))
+        self.assertEqual(
+            job_inserts[0]["run_at"],
+            current,
+        )
+        self.assertEqual(
+            job_inserts[1]["run_at"],
+            datetime(2027, 1, 5, 13, 30, tzinfo=ZoneInfo("Asia/Kolkata")),
+        )
+
+    def test_appointment_notifications_are_not_queued_without_whatsapp_consent(self) -> None:
+        db = AppointmentNotificationSession(
+            {
+                "patient_id": uuid4(),
+                "starts_at": datetime(2027, 1, 5, 15, 30, tzinfo=ZoneInfo("Asia/Kolkata")),
+                "status": "confirmed",
+                "consent_whatsapp": False,
+            }
+        )
+
+        notifications.schedule_appointment_notifications(
+            db,  # type: ignore[arg-type]
+            uuid4(),
+            now=datetime(2027, 1, 5, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata")),
+        )
+
+        self.assertFalse(any("insert into public.notifications" in query for query in db.statements))
+        self.assertFalse(any("insert into public.jobs" in query for query in db.statements))
+
+    def test_cancelling_appointment_notifications_marks_pending_jobs_cancelled(self) -> None:
+        db = RecordingSession()
+        appointment_id = uuid4()
+
+        notifications.cancel_appointment_notifications(db, appointment_id)  # type: ignore[arg-type]
+
+        self.assertIn("set status = 'cancelled'", db.statements[0])
+        self.assertIn("'appointment_confirmation', 'appointment_reminder'", db.statements[0])
+        self.assertIn("update public.jobs", db.statements[0])
+        params = db.parameters[0]
+        assert isinstance(params, dict)
+        self.assertEqual(params["appointment_id"], str(appointment_id))
+
+    def test_appointment_notification_dispatch_uses_localized_appointment_details(self) -> None:
+        notification_id = uuid4()
+        appointment_id = uuid4()
+        patient_id = uuid4()
+        starts_at = datetime(2027, 1, 5, 15, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+        db = AppointmentDispatchSession(
+            {
+                "id": notification_id,
+                "patient_id": patient_id,
+                "template": "appointment_confirmation",
+                "payload": {"appointment_id": str(appointment_id)},
+                "status": "queued",
+                "phone": "+919876543210",
+                "consent_whatsapp": True,
+            },
+            {
+                "status": "confirmed",
+                "starts_at": starts_at,
+                "patient_name": "Test Patient",
+                "consent_whatsapp": True,
+                "doctor_name": "Arjun",
+            },
+        )
+        with (
+            patch.object(
+                jobs,
+                "get_settings",
+                return_value=SimpleNamespace(
+                    twilio_whatsapp_appointment_template_sid="HX-template",
+                ),
+            ),
+            patch.object(jobs, "send_whatsapp_message", return_value="SM123") as send,
+        ):
+            jobs._dispatch_notification(db, {"notification_id": str(notification_id)})  # type: ignore[arg-type]
+
+        self.assertEqual(send.call_args.args[:2], ("+919876543210", ""))
+        self.assertEqual(
+            send.call_args.kwargs["content_variables"],
+            {
+                "1": "5 January 2027",
+                "2": "3:30 PM IST. Patient: Test Patient. Doctor: Dr. Arjun",
+            },
+        )
+        self.assertEqual(send.call_args.kwargs["content_sid"], "HX-template")
+
+    def test_stale_appointment_reminder_is_not_sent(self) -> None:
+        notification_id = uuid4()
+        appointment_id = uuid4()
+        patient_id = uuid4()
+        db = AppointmentDispatchSession(
+            {
+                "id": notification_id,
+                "patient_id": patient_id,
+                "template": "appointment_reminder",
+                "payload": {
+                    "appointment_id": str(appointment_id),
+                    "starts_at": "2027-01-05T10:00:00+00:00",
+                },
+                "status": "queued",
+                "phone": "+919876543210",
+                "consent_whatsapp": True,
+            },
+            {
+                "status": "confirmed",
+                "starts_at": datetime(2027, 1, 5, 16, 0, tzinfo=ZoneInfo("Asia/Kolkata")),
+                "patient_name": "Test Patient",
+                "consent_whatsapp": True,
+                "doctor_name": "Arjun",
+            },
+        )
+        with patch.object(jobs, "send_whatsapp_message") as send:
+            jobs._dispatch_notification(db, {"notification_id": str(notification_id)})  # type: ignore[arg-type]
+
+        send.assert_not_called()
+        self.assertTrue(any("set status = 'cancelled'" in query for query in db.statements))
+
     def test_patient_call_requires_explicit_call_consent(self) -> None:
         profile = AuthProfile(
             id=uuid4(),
@@ -456,6 +700,8 @@ class CommunicationTests(unittest.TestCase):
                 self.assertEqual(gather.get("language"), locale)
                 self.assertEqual(gather.get("speechModel"), speech_model)
                 self.assertEqual(gather.get("speechTimeout"), "5")
+                self.assertEqual(gather.get("timeout"), "10")
+                self.assertIn(voice_booking.VOICE_SPEECH_HINTS[language][0], gather.get("hints", ""))
                 say = gather.find("Say")
                 self.assertIsNotNone(say)
                 assert say is not None
@@ -463,6 +709,43 @@ class CommunicationTests(unittest.TestCase):
                 saved_state = json.loads(db.parameters[1]["session_data"])  # type: ignore[index]
                 self.assertEqual(saved_state["language"], language)
                 self.assertEqual(saved_state["step"], "doctor")
+
+    def test_voice_recognition_hints_cover_doctor_names_and_specialities(self) -> None:
+        hints = voice_booking._doctor_speech_hints(
+            RecordingSession(),  # type: ignore[arg-type]
+            [{"full_name": "Arjun Shah", "speciality": "Cardiology"}],
+        )
+        response = ET.fromstring(
+            voice_booking._gather("किस डॉक्टर से मिलना है?", "https://clinic.example/voice", "hi", hints)
+        )
+
+        gather = response.find("Gather")
+        self.assertIsNotNone(gather)
+        assert gather is not None
+        self.assertIn("Arjun Shah", gather.get("hints", ""))
+        self.assertIn("Dr. Arjun Shah", gather.get("hints", ""))
+        self.assertIn("Cardiology", gather.get("hints", ""))
+
+    def test_empty_voice_input_gets_a_localized_retry_without_calling_parser(self) -> None:
+        session_id = uuid4()
+        db = RecordingSession(
+            first_row={
+                "patient_id": uuid4(),
+                "status": "in_progress",
+                "session_data": {"kind": "booking", "language": "hi", "step": "doctor", "attempts": 0},
+                "consent_calls": True,
+            }
+        )
+        with patch.object(voice_booking, "parse_voice_utterance") as parser:
+            twiml = voice_booking.handle_booking_voice_turn(
+                db, session_id, "", "https://clinic.example/voice"
+            )  # type: ignore[arg-type]
+
+        parser.assert_not_called()
+        gather = ET.fromstring(twiml).find("Gather")
+        self.assertIsNotNone(gather)
+        assert gather is not None
+        self.assertIn("मुझे आपकी आवाज़ सुनाई नहीं दी", gather.findtext("Say", ""))
 
     def test_second_unclear_voice_turn_ends_in_selected_language(self) -> None:
         session_id = uuid4()
@@ -485,7 +768,10 @@ class CommunicationTests(unittest.TestCase):
 
         response = ET.fromstring(twiml)
         self.assertIn("माफ़ कीजिए, जानकारी समझने में समस्या", response.findtext("Say", ""))
-        saved_session = db.parameters[1]
+        saved_session_index = next(
+            index for index, query in enumerate(db.statements) if "set session_data" in query
+        )
+        saved_session = db.parameters[saved_session_index]
         assert isinstance(saved_session, dict)
         self.assertEqual(saved_session["status"], "fallback")
 
@@ -553,6 +839,7 @@ class CommunicationTests(unittest.TestCase):
                 "validate_slot",
                 return_value=datetime(2027, 1, 6, 3, 30, tzinfo=ZoneInfo("UTC")),
             ),
+            patch.object(voice_booking, "schedule_appointment_notifications") as schedule_notifications,
         ):
             twiml = voice_booking.handle_booking_voice_turn(
                 db, session_id, "yes", "https://clinic.example/voice"
@@ -565,6 +852,7 @@ class CommunicationTests(unittest.TestCase):
         self.assertEqual(params["doctor_id"], UUID(state["doctor_id"]))
         self.assertIn("'ai_call'", inserts[0])
         self.assertIn("is booked", twiml)
+        schedule_notifications.assert_called_once_with(db, db.inserted_appointment_id)
 
     def test_jobs_runner_rejects_missing_or_invalid_secret(self) -> None:
         with patch(

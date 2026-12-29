@@ -199,17 +199,24 @@ Instruct the model never to diagnose or suggest medicines, and to treat document
 - Twilio speech gathering provides speech-to-text; Twilio voice reads replies.
 - The patient must have opted into appointment calls. Speech is sent to Mistral for parsing and is not stored by SmartClinic. Two failed attempts at a step end politely; a portal link is sent on WhatsApp only with separate WhatsApp consent.
 - Book only after an explicit yes. Verify Twilio webhook signatures. Provider mock mode is development/test only.
-- At call start, callers choose English, Hindi, or Gujarati by keypad. Twilio speech recognition and natural-sounding speech use the selected locale; English and Hindi use Twilio's conversational speech model, while Gujarati uses Twilio's locale-default model. Mistral handles transliterated and English-mixed Hindi/Gujarati transcripts and returns only structured booking fields. Twilio input logs include whether speech was received and its confidence score, never the transcript. Test recognition and synthesized speech in all three languages before production use.
+- At call start, callers choose English, Hindi, or Gujarati by keypad. Twilio speech recognition and natural-sounding speech use the selected locale; English and Hindi use Twilio's conversational speech model, while Gujarati uses Twilio's locale-default model. Doctor names and specialities are sent as recognition hints. Empty speech and parser failures receive a localized retry. Mistral handles transliterated and English-mixed Hindi/Gujarati transcripts and returns only structured booking fields. Twilio input logs include whether speech was received and its confidence score, never the transcript. Test recognition and synthesized speech in all three languages before production use.
 
-### 7.3 Reminders
-A job is created for one day before `follow_up_date` and sent between 9 AM and 8 PM IST. If the patient has call consent, use an automated call; on no answer, retry once after 30 minutes, then use WhatsApp only if separately consented. If call consent is absent, use WhatsApp only when allowed. Jobs live in the `jobs` table and are run by `POST /api/v1/internal/jobs/run` with `X-Jobs-Secret` from an external cron. Idempotency keys and row locking prevent duplicate job creation and concurrent dispatch. If a provider request times out after accepting a message, reconcile its delivery status with the provider before manually retrying.
+### 7.3 Appointment notifications and reminders
+When a patient has WhatsApp consent, booking queues an idempotent confirmation immediately and an appointment reminder for two hours before the appointment, both in Asia/Kolkata time. Messages include patient and doctor names plus the local date and time. Rescheduling cancels the old pending reminder and queues one for the new time; cancellation, check-in, and completion cancel pending reminders. Appointments booked less than two hours ahead receive a confirmation but no past-due reminder.
 
-### 7.4 India-specific limits (check before going live)
+Twilio Sandbox uses its approved Appointment Reminder template. Its variables carry the date and time, patient name, and doctor name. Only recipients who have joined the Sandbox can receive messages; use an approved account template and sender for production. The patient must have separately opted into WhatsApp notifications.
+
+The notification jobs live in `jobs` and are dispatched by `POST /api/v1/internal/jobs/run` with `X-Jobs-Secret` from an external cron. Run the cron at least once per minute for near-immediate confirmations. Idempotency keys prevent duplicate queueing. If a provider request times out after accepting a message, reconcile its delivery status with the provider before manually retrying.
+
+### 7.4 Follow-up reminders
+A job is created for one day before `follow_up_date` and sent between 9 AM and 8 PM IST. If the patient has call consent, use an automated call; on no answer, retry once after 30 minutes, then use WhatsApp only if separately consented. If call consent is absent, use WhatsApp only when allowed.
+
+### 7.5 India-specific limits (check before going live)
 - Twilio calls to Indian numbers go out from a non-Indian number, so patients see a foreign caller ID, and carriers may block calls made without consent. A domestic voice provider may be needed later.
 - Commercial SMS in India requires DLT registration of sender and templates. Use Supabase test phone numbers in development; for production use a provider such as MSG91 through Supabase's Send SMS hook.
 - WhatsApp messages you initiate need approved templates in production. Use the Twilio sandbox in development.
 
-### 7.5 Provider adapters
+### 7.6 Provider adapters
 Every external service has an interface plus `mock` and `live` implementations, chosen by environment variable. The mock prints messages and OTPs to the server log, so the whole app works before any paid account exists. Mock mode must be impossible in production.
 
 ## 8. API (prefix `/api/v1`)

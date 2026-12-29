@@ -40,7 +40,14 @@ def _require_live_provider(provider: str, name: str) -> None:
         raise APIError(503, f"{name.upper()}_PROVIDER_UNAVAILABLE", "Twilio account credentials are not configured.")
 
 
-def send_whatsapp_message(to: str, body: str, *, template: str) -> str:
+def send_whatsapp_message(
+    to: str,
+    body: str,
+    *,
+    template: str,
+    content_sid: str | None = None,
+    content_variables: Mapping[str, str] | None = None,
+) -> str:
     settings = get_settings()
     _require_live_provider(settings.whatsapp_provider, "whatsapp")
     if settings.whatsapp_provider == "mock":
@@ -49,11 +56,16 @@ def send_whatsapp_message(to: str, body: str, *, template: str) -> str:
         return message_id
     if not settings.twilio_whatsapp_number:
         raise APIError(503, "WHATSAPP_PROVIDER_UNAVAILABLE", "The Twilio WhatsApp sender is not configured.")
-    payload = {
+    payload: dict[str, object] = {
         "From": _whatsapp_address(settings.twilio_whatsapp_number),
         "To": _whatsapp_address(to),
-        "Body": body,
     }
+    if content_sid:
+        payload["ContentSid"] = content_sid
+        if content_variables is not None:
+            payload["ContentVariables"] = json.dumps(content_variables, separators=(",", ":"))
+    else:
+        payload["Body"] = body
     return _twilio_request("Messages.json", payload)
 
 

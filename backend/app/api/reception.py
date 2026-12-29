@@ -24,6 +24,7 @@ from app.services.appointments import (
     appointment_conflict,
     validate_slot,
 )
+from app.services.notifications import cancel_appointment_notifications, schedule_appointment_notifications
 
 router = APIRouter(prefix="/reception", tags=["reception"])
 reception_role = require_role("receptionist")
@@ -178,6 +179,7 @@ def _create_reception_appointment(
         ),
         {"user_id": profile.id, "appointment_id": appointment_id},
     )
+    schedule_appointment_notifications(db, appointment_id)
     return result
 
 
@@ -240,6 +242,7 @@ def reschedule_appointment(
     db: database_session,
 ) -> ReceptionAppointment:
     try:
+        cancel_appointment_notifications(db, appointment_id, reminders_only=True)
         current = db.execute(
             text("select status from public.appointments where id = :appointment_id for update"),
             {"appointment_id": appointment_id},
@@ -281,6 +284,7 @@ def reschedule_appointment(
             ),
             {"user_id": profile.id, "appointment_id": appointment_id},
         )
+        schedule_appointment_notifications(db, appointment_id)
         db.commit()
         return result
     except IntegrityError as error:
@@ -288,6 +292,9 @@ def reschedule_appointment(
         if appointment_conflict(error):
             raise APIError(409, "SLOT_FULL", "This slot is full. Choose another available time.") from error
         raise APIError(409, "APPOINTMENT_CONFLICT", "The appointment could not be rescheduled.") from error
+    except APIError:
+        db.rollback()
+        raise
 
 
 @router.post("/appointments/{appointment_id}/cancel", response_model=ReceptionAppointment)
@@ -297,6 +304,7 @@ def cancel_appointment(
     profile: reception_profile,
     db: database_session,
 ) -> ReceptionAppointment:
+    cancel_appointment_notifications(db, appointment_id)
     updated_id = db.execute(
         text(
             """
@@ -309,11 +317,11 @@ def cancel_appointment(
         {"appointment_id": appointment_id, "reason": payload.reason},
     ).scalar_one_or_none()
     if updated_id is None:
+        db.rollback()
         existing = db.execute(
             text("select status from public.appointments where id = :appointment_id"),
             {"appointment_id": appointment_id},
         ).mappings().one_or_none()
-        db.rollback()
         if existing is None:
             raise APIError(404, "APPOINTMENT_NOT_FOUND", "Appointment not found.")
         raise APIError(409, "APPOINTMENT_NOT_CANCELLABLE", "Only confirmed appointments can be cancelled.")

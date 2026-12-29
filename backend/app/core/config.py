@@ -7,6 +7,8 @@ from dotenv import load_dotenv
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BACKEND_DIR / ".env", override=False)
 
+TWILIO_WHATSAPP_SANDBOX_TEMPLATE_SID = "HXb5b62575e6e4ff6129ad7c8efe1f983e"
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -32,6 +34,7 @@ class Settings:
     twilio_auth_token: str | None = field(default=None, repr=False)
     twilio_voice_number: str | None = None
     twilio_whatsapp_number: str | None = None
+    twilio_whatsapp_appointment_template_sid: str = TWILIO_WHATSAPP_SANDBOX_TEMPLATE_SID
     public_api_url: str | None = None
     mistral_api_key: str | None = field(default=None, repr=False)
     mistral_model: str | None = None
@@ -78,7 +81,17 @@ def get_settings() -> Settings:
         twilio_account_sid=os.getenv("TWILIO_ACCOUNT_SID", "").strip() or None,
         twilio_auth_token=os.getenv("TWILIO_AUTH_TOKEN", "").strip() or None,
         twilio_voice_number=os.getenv("TWILIO_VOICE_NUMBER", "").strip() or None,
-        twilio_whatsapp_number=os.getenv("TWILIO_WHATSAPP_NUMBER", "").strip() or None,
+        twilio_whatsapp_number=(
+            os.getenv("TWILIO_WHATSAPP_NUMBER", "whatsapp:+14155238886").strip()
+            or "whatsapp:+14155238886"
+        ),
+        twilio_whatsapp_appointment_template_sid=(
+            os.getenv(
+                "TWILIO_WHATSAPP_APPOINTMENT_TEMPLATE_SID",
+                TWILIO_WHATSAPP_SANDBOX_TEMPLATE_SID,
+            ).strip()
+            or TWILIO_WHATSAPP_SANDBOX_TEMPLATE_SID
+        ),
         public_api_url=os.getenv("PUBLIC_API_URL", "").strip().rstrip("/") or None,
         mistral_api_key=os.getenv("MISTRAL_API_KEY", "").strip() or None,
         mistral_model=os.getenv("MISTRAL_MODEL", "").strip() or None,
