@@ -94,6 +94,17 @@ def _twilio_request(resource: str, payload: dict[str, object]) -> str:
     except httpx.RequestError as error:
         raise APIError(503, "TWILIO_UNAVAILABLE", "Twilio could not be reached. You can retry later.") from error
     if response.is_error:
+        try:
+            response_body = response.json()
+        except ValueError:
+            response_body = {}
+        provider_code = response_body.get("code") if isinstance(response_body, dict) else None
+        logger.warning(
+            "Twilio %s request rejected: HTTP %s, error code %s",
+            resource,
+            response.status_code,
+            provider_code,
+        )
         raise APIError(503, "TWILIO_REQUEST_FAILED", "Twilio could not accept this communication request.")
     try:
         provider_id = response.json().get("sid")

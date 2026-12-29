@@ -158,6 +158,29 @@ class CommunicationTests(unittest.TestCase):
         self.assertIn("code 654321", logs.output[0])
         self.assertNotIn("+919876543210", logs.output[0])
 
+    def test_twilio_rejection_logs_http_status_and_provider_code_only(self) -> None:
+        response = SimpleNamespace(
+            is_error=True,
+            status_code=400,
+            json=lambda: {"code": 21212, "message": "Rejected destination +919876543210"},
+        )
+        with (
+            patch.object(
+                communications,
+                "get_settings",
+                return_value=SimpleNamespace(twilio_account_sid="AC-test", twilio_auth_token="test-token"),
+            ),
+            patch.object(communications.httpx, "post", return_value=response),
+            self.assertLogs("app.services.communications", level="WARNING") as logs,
+            self.assertRaises(APIError) as error,
+        ):
+            communications._twilio_request("Calls.json", {"To": "+919876543210"})
+
+        self.assertEqual(error.exception.detail["code"], "TWILIO_REQUEST_FAILED")
+        self.assertIn("HTTP 400", logs.output[0])
+        self.assertIn("21212", logs.output[0])
+        self.assertNotIn("+919876543210", logs.output[0])
+
     def test_mock_communication_provider_is_rejected_outside_development(self) -> None:
         with patch.object(
             communications,
