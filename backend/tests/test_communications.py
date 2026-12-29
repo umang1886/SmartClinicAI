@@ -1,0 +1,417 @@
+import base64
+import hashlib
+import hmac
+import json
+import unittest
+from datetime import date, datetime
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+from app.api.communications import request_voice_booking_call
+from app.api.communications import run_scheduled_jobs
+from app.core.errors import APIError
+from app.schemas.auth import AuthProfile
+from app.schemas.communications import VoiceUtteranceIntent
+from app.services import communications, jobs, notifications, voice_booking
+
+
+class Result:
+    def __init__(
+        self,
+        *,
+        row: dict[str, object] | None = None,
+        rows: list[dict[str, object]] | None = None,
+        scalar: object = None,
+    ) -> None:
+        self.row = row
+        self.rows = rows or []
+        self.scalar = scalar
+
+    def mappings(self) -> "Result":
+        return self
+
+    def one_or_none(self) -> dict[str, object] | None:
+        return self.row
+
+    def all(self) -> list[dict[str, object]]:
+        return self.rows
+
+    def scalar_one_or_none(self) -> object:
+        return self.scalar
+
+    def scalar_one(self) -> object:
+        return self.scalar
+
+
+class RecordingSession:
+    def __init__(self, *, first_row: dict[str, object] | None = None, first_scalar: object = None) -> None:
+        self.first_row = first_row
+        self.first_scalar = first_scalar
+        self.statements: list[str] = []
+        self.parameters: list[object] = []
+        self.commits = 0
+        self.rollbacks = 0
+
+    def execute(self, statement: object, parameters: object = None) -> Result:
+        query = str(statement)
+        self.statements.append(query)
+        self.parameters.append(parameters)
+        if len(self.statements) == 1 and "call.session_data" in query:
+            return Result(row=self.first_row)
+        if len(self.statements) == 1 and "select phone, consent_calls" in query:
+            return Result(row=self.first_row)
+        if len(self.statements) == 1 and "consent_whatsapp from public.patients" in query:
+            return Result(scalar=self.first_scalar)
+        if "insert into public.appointments" in query:
+            return Result(scalar=uuid4())
+        if "returning id" in query:
+            return Result(scalar=uuid4())
+        return Result()
+
+    def commit(self) -> None:
+        self.commits += 1
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+class ConsentUpdateSession:
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+        self.commits = 0
+
+    def execute(self, statement: object, _parameters: object = None) -> Result:
+        _ = _parameters
+        query = str(statement)
+        self.statements.append(query)
+        if "update public.patients" in query:
+            return Result(row={"id": uuid4(), "consent_calls": True, "consent_whatsapp": False})
+        return Result()
+
+    def commit(self) -> None:
+        self.commits += 1
+
+
+class CommunicationTests(unittest.TestCase):
+    def test_twilio_signature_uses_constant_time_hmac_verification(self) -> None:
+        token = "test-auth-token"
+        url = "https://clinic.example/api/v1/webhooks/twilio/voice?session_id=123"
+        params = {"CallSid": "CA123", "SpeechResult": "book tomorrow"}
+        digest = hmac.new(
+            token.encode(),
+            (url + "CallSidCA123SpeechResultbook tomorrow").encode(),
+            hashlib.sha1,
+        ).digest()
+        signature = base64.b64encode(digest).decode()
+
+        with patch.object(
+            communications,
+            "get_settings",
+            return_value=SimpleNamespace(twilio_auth_token=token),
+        ):
+            self.assertTrue(communications.verify_twilio_signature(url, params, signature))
+            self.assertFalse(communications.verify_twilio_signature(url, params, "invalid"))
+
+    def test_mock_whatsapp_does_not_log_message_or_full_phone(self) -> None:
+        with (
+            patch.object(
+                communications,
+                "get_settings",
+                return_value=SimpleNamespace(whatsapp_provider="mock", app_env="development"),
+            ),
+            self.assertLogs("app.services.communications", level="INFO") as logs,
+        ):
+            message_id = communications.send_whatsapp_message(
+                "+919876543210",
+                "Synthetic private message",
+                template="test_template",
+            )
+
+        self.assertTrue(message_id.startswith("mock-"))
+        self.assertNotIn("Synthetic private message", logs.output[0])
+        self.assertNotIn("+919876543210", logs.output[0])
+
+    def test_mock_lab_otp_is_visible_at_default_uvicorn_log_level(self) -> None:
+        db = RecordingSession()
+        patient_id = uuid4()
+        with (
+            patch.object(
+                notifications,
+                "get_settings",
+                return_value=SimpleNamespace(sms_provider="mock", app_env="development"),
+            ),
+            self.assertLogs("app.services.notifications", level="WARNING") as logs,
+        ):
+            notifications.deliver_mock_verification_otp(
+                db,  # type: ignore[arg-type]
+                patient_id,
+                "+919876543210",
+                "654321",
+                "lab",
+            )
+
+        self.assertIn("Mock lab verification SMS", logs.output[0])
+        self.assertIn("code 654321", logs.output[0])
+        self.assertNotIn("+919876543210", logs.output[0])
+
+    def test_mock_communication_provider_is_rejected_outside_development(self) -> None:
+        with patch.object(
+            communications,
+            "get_settings",
+            return_value=SimpleNamespace(whatsapp_provider="mock", app_env="production"),
+        ):
+            with self.assertRaises(APIError) as error:
+                communications.send_whatsapp_message("+919876543210", "Message", template="reminder")
+
+        self.assertEqual(error.exception.detail["code"], "WHATSAPP_MOCK_DISABLED")
+
+    def test_mistral_response_is_parsed_as_strict_json(self) -> None:
+        response = SimpleNamespace(
+            is_error=False,
+            json=lambda: {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "doctor_name": "Dr. Shah",
+                                    "speciality": None,
+                                    "appointment_date": "2027-01-06",
+                                    "slot_choice": 2,
+                                    "confirmation": "yes",
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+        with (
+            patch.object(
+                communications,
+                "get_settings",
+                return_value=SimpleNamespace(mistral_api_key="not-printed", mistral_model="test-model"),
+            ),
+            patch.object(communications.httpx, "post", return_value=response) as post,
+        ):
+            result = communications.parse_voice_utterance("Option two, yes")
+
+        self.assertEqual(result, VoiceUtteranceIntent(
+            doctor_name="Dr. Shah",
+            appointment_date=date(2027, 1, 6),
+            slot_choice=2,
+            confirmation="yes",
+        ))
+        self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
+
+    def test_parser_rejects_unexpected_model_fields(self) -> None:
+        response = SimpleNamespace(
+            is_error=False,
+            json=lambda: {
+                "choices": [{"message": {"content": '{"confirmation":"yes","book_now":true}'}}]
+            },
+        )
+        with (
+            patch.object(
+                communications,
+                "get_settings",
+                return_value=SimpleNamespace(mistral_api_key="test-key", mistral_model="test-model"),
+            ),
+            patch.object(communications.httpx, "post", return_value=response),
+            self.assertRaises(APIError) as error,
+        ):
+            communications.parse_voice_utterance("yes")
+        self.assertEqual(error.exception.detail["code"], "VOICE_RESPONSE_INVALID")
+
+    def test_lab_report_notification_is_not_queued_without_whatsapp_consent(self) -> None:
+        db = RecordingSession(first_scalar=False)
+
+        queued = notifications.queue_lab_report_notification(db, uuid4(), uuid4(), "VIS-2026-00001")  # type: ignore[arg-type]
+
+        self.assertFalse(queued)
+        self.assertEqual(len(db.statements), 1)
+
+    def test_follow_up_reminder_is_scheduled_at_nine_am_india_time_previous_day(self) -> None:
+        db = RecordingSession()
+        visit_id = uuid4()
+        current = datetime(2026, 12, 28, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+        notifications.schedule_follow_up_reminder(
+            db,  # type: ignore[arg-type]
+            visit_id,
+            date(2027, 1, 5),
+            now=current,
+        )
+
+        self.assertIn("status = 'cancelled'", db.statements[0])
+        self.assertIn("follow_up_reminder", db.statements[1])
+        params = db.parameters[1]
+        assert isinstance(params, dict)
+        self.assertEqual(params["run_at"], datetime(2027, 1, 4, 9, 0, tzinfo=ZoneInfo("Asia/Kolkata")))
+        self.assertEqual(params["idempotency_key"], f"follow-up:{visit_id}:2027-01-05")
+
+    def test_patient_call_requires_explicit_call_consent(self) -> None:
+        profile = AuthProfile(
+            id=uuid4(),
+            role="patient",
+            full_name="Patient",
+            email="patient@example.com",
+            is_active=True,
+            patient_id=uuid4(),
+        )
+        db = RecordingSession(first_row={"phone": "+919876543210", "consent_calls": False})
+
+        with self.assertRaises(APIError) as error:
+            request_voice_booking_call(profile, db)  # type: ignore[arg-type]
+
+        self.assertEqual(error.exception.detail["code"], "CALL_CONSENT_REQUIRED")
+        self.assertEqual(len(db.statements), 1)
+
+    def test_follow_up_call_consent_updates_are_audited(self) -> None:
+        from app.api.communications import update_communication_consents
+        from app.schemas.communications import CommunicationConsentUpdate
+
+        profile = AuthProfile(
+            id=uuid4(),
+            role="patient",
+            full_name="Patient",
+            email="patient@example.com",
+            is_active=True,
+        )
+        db = ConsentUpdateSession()
+
+        result = update_communication_consents(
+            CommunicationConsentUpdate(consent_calls=True, consent_whatsapp=False),
+            profile,
+            db,  # type: ignore[arg-type]
+        )
+
+        self.assertTrue(result.consent_calls)
+        self.assertFalse(result.consent_whatsapp)
+        self.assertIn("patient.communication_consent.updated", db.statements[1])
+        self.assertEqual(db.commits, 1)
+
+    def test_voice_booking_does_not_create_appointment_without_explicit_yes(self) -> None:
+        session_id = uuid4()
+        state = {
+            "kind": "booking",
+            "step": "confirm",
+            "attempts": 0,
+            "doctor_id": str(uuid4()),
+            "doctor_name": "Dr. Test",
+            "appointment_date": "2027-01-06",
+            "selected_slot": {"starts_at": "2027-01-06T09:00:00+05:30", "label": "09:00 AM"},
+        }
+        db = RecordingSession(
+            first_row={
+                "patient_id": uuid4(),
+                "status": "in_progress",
+                "session_data": state,
+                "consent_calls": True,
+            }
+        )
+        with patch.object(
+            voice_booking,
+            "parse_voice_utterance",
+            return_value=VoiceUtteranceIntent(confirmation="unclear"),
+        ):
+            twiml = voice_booking.handle_booking_voice_turn(
+                db, session_id, "maybe", "https://clinic.example/voice"
+            )  # type: ignore[arg-type]
+
+        self.assertNotIn("insert into public.appointments", "\n".join(db.statements))
+        self.assertIn("<Gather", twiml)
+        self.assertEqual(db.commits, 1)
+
+    def test_voice_booking_creates_appointment_after_explicit_yes(self) -> None:
+        session_id = uuid4()
+        state = {
+            "kind": "booking",
+            "step": "confirm",
+            "attempts": 0,
+            "doctor_id": str(uuid4()),
+            "doctor_name": "Dr. Test",
+            "appointment_date": "2027-01-06",
+            "selected_slot": {"starts_at": "2027-01-06T09:00:00+05:30", "label": "09:00 AM"},
+        }
+        db = RecordingSession(
+            first_row={
+                "patient_id": uuid4(),
+                "status": "in_progress",
+                "session_data": state,
+                "consent_calls": True,
+            }
+        )
+        with (
+            patch.object(
+                voice_booking,
+                "parse_voice_utterance",
+                return_value=VoiceUtteranceIntent(confirmation="yes"),
+            ),
+            patch.object(
+                voice_booking,
+                "validate_slot",
+                return_value=datetime(2027, 1, 6, 3, 30, tzinfo=ZoneInfo("UTC")),
+            ),
+        ):
+            twiml = voice_booking.handle_booking_voice_turn(
+                db, session_id, "yes", "https://clinic.example/voice"
+            )  # type: ignore[arg-type]
+
+        inserts = [query for query in db.statements if "insert into public.appointments" in query]
+        self.assertEqual(len(inserts), 1)
+        params = db.parameters[db.statements.index(inserts[0])]
+        assert isinstance(params, dict)
+        self.assertEqual(params["doctor_id"], UUID(state["doctor_id"]))
+        self.assertIn("'ai_call'", inserts[0])
+        self.assertIn("is booked", twiml)
+
+    def test_jobs_runner_rejects_missing_or_invalid_secret(self) -> None:
+        with patch(
+            "app.api.communications.get_settings",
+            return_value=SimpleNamespace(jobs_secret="expected-secret"),
+        ):
+            with self.assertRaises(APIError) as error:
+                run_scheduled_jobs(RecordingSession(), "wrong-secret")  # type: ignore[arg-type]
+        self.assertEqual(error.exception.detail["code"], "JOBS_SECRET_INVALID")
+
+    def test_jobs_runner_returns_claim_counts_after_authentication(self) -> None:
+        with patch(
+            "app.api.communications.get_settings",
+            return_value=SimpleNamespace(jobs_secret="expected-secret"),
+        ):
+            result = run_scheduled_jobs(RecordingSession(), "expected-secret")  # type: ignore[arg-type]
+        self.assertEqual(result, {"claimed": 0, "completed": 0, "failed": 0})
+
+    def test_reminder_call_failure_schedules_only_one_thirty_minute_retry(self) -> None:
+        session_id = uuid4()
+        visit_id = uuid4()
+        patient_id = uuid4()
+        db = RecordingSession(
+            first_row={
+                "patient_id": patient_id,
+                "session_data": {
+                    "kind": "follow_up_reminder",
+                    "visit_id": str(visit_id),
+                    "follow_up_date": "2027-01-10",
+                    "attempt": 1,
+                },
+                "consent_calls": True,
+                "consent_whatsapp": True,
+            }
+        )
+        current = datetime(2027, 1, 9, 8, 0, tzinfo=ZoneInfo("UTC"))
+
+        jobs.schedule_reminder_retry(db, session_id, "no-answer", now=current)  # type: ignore[arg-type]
+
+        insert_index = next(i for i, query in enumerate(db.statements) if "follow_up_retry" in query)
+        params = db.parameters[insert_index]
+        assert isinstance(params, dict)
+        self.assertEqual(params["run_at"], datetime(2027, 1, 9, 8, 30, tzinfo=ZoneInfo("UTC")))
+        self.assertEqual(json.loads(params["payload"])["attempt"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
