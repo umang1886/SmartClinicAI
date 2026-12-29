@@ -1,4 +1,4 @@
-import { clearAuthSession, readAuthSession, saveAuthSession, type AuthSession } from '../auth/session'
+import { getSupabaseClient } from './supabase'
 
 const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1').replace(/\/+$/, '')
 
@@ -31,8 +31,6 @@ export class ApiError extends Error {
   }
 }
 
-let refreshInFlight: Promise<AuthSession> | null = null
-
 export async function apiRequest<T>(
   path: string,
   options: ApiRequestOptions = {},
@@ -51,8 +49,6 @@ export async function apiRequest<T>(
         ? options.body as FormData
         : JSON.stringify(options.body),
   })
-
-  if (response.status === 204) return undefined as T
 
   let payload: T | ApiErrorBody
   try {
@@ -76,32 +72,9 @@ export async function authenticatedApiRequest<T>(
   path: string,
   options: Omit<ApiRequestOptions, 'accessToken'> = {},
 ): Promise<T> {
-  let session = readAuthSession()
-  if (!session) throw new Error('Your sign-in session has expired. Please sign in again.')
-  try {
-    return await apiRequest<T>(path, { ...options, accessToken: session.access_token })
-  } catch (requestError) {
-    if (!(requestError instanceof ApiError) || requestError.status !== 401 || path === '/auth/refresh') {
-      throw requestError
-    }
-    try {
-      const currentSession = readAuthSession()
-      if (currentSession && currentSession.access_token !== session.access_token) {
-        session = currentSession
-      } else {
-        refreshInFlight ??= apiRequest<AuthSession>('/auth/refresh', {
-          method: 'POST',
-          body: { refresh_token: session.refresh_token },
-        }).finally(() => {
-          refreshInFlight = null
-        })
-        session = await refreshInFlight
-      }
-      saveAuthSession(session)
-      return await apiRequest<T>(path, { ...options, accessToken: session.access_token })
-    } catch (refreshError) {
-      clearAuthSession()
-      throw refreshError
-    }
-  }
+  const { data, error } = await getSupabaseClient().auth.getSession()
+  if (error) throw error
+  const accessToken = data.session?.access_token
+  if (!accessToken) throw new Error('Your sign-in session has expired. Please sign in again.')
+  return apiRequest<T>(path, { ...options, accessToken })
 }

@@ -1,72 +1,32 @@
 import os
 import unittest
-from typing import cast
 from unittest.mock import patch
 
 from app.core.config import Settings, get_settings
-from sqlalchemy.engine import Connection
-from scripts.seed import STAFF_SEEDS, build_config, normalize_database_url, seed_staff_profiles
-
-
-class SeedProfileResult:
-    def __init__(self, *, rows: list[dict[str, object]] | None = None, value: object = None) -> None:
-        self.rows = rows or []
-        self.value = value
-
-    def mappings(self) -> "SeedProfileResult":
-        return self
-
-    def all(self) -> list[dict[str, object]]:
-        return self.rows
-
-    def scalar_one(self) -> object:
-        return self.value
-
-
-class SeedProfileConnection:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, object]]] = []
-
-    def execute(self, statement: object, parameters: dict[str, object]) -> SeedProfileResult:
-        query = str(statement)
-        self.calls.append((query, parameters))
-        if query.strip().startswith("select id, role"):
-            return SeedProfileResult(rows=[{"id": "doctor-profile", "role": "doctor"}])
-        return SeedProfileResult(value="doctor-profile")
+from scripts.seed import STAFF_SEEDS, SupabaseAdmin, build_config, normalize_database_url
 
 
 def valid_environment() -> dict[str, str]:
     environment = {
         "APP_ENV": "development",
         "DATABASE_URL": "postgresql://seed:db-secret@localhost:54322/postgres",
+        "SUPABASE_URL": "http://localhost:54321",
+        "SUPABASE_SERVICE_ROLE_KEY": "test-service-role-key",
     }
     for index, spec in enumerate(STAFF_SEEDS, start=1):
         environment[spec.email_env] = f"staff{index}@example.com"
-        environment[spec.phone_env] = f"+9198765432{index:02d}"
+        environment[spec.password_env] = f"test-password-{index}"
     return environment
 
 
 class SeedConfigTests(unittest.TestCase):
-    def test_seed_refreshes_staff_phone_when_existing_profile_matches_email(self) -> None:
-        connection = SeedProfileConnection()
-        doctor = STAFF_SEEDS[1]
-
-        result = seed_staff_profiles(
-            cast(Connection, connection),
-            ((doctor, "doctor@example.com", "+919876543202"),),
-        )
-
-        update_query, update_params = connection.calls[1]
-        self.assertIn("phone = :phone", update_query)
-        self.assertEqual(update_params["phone"], "+919876543202")
-        self.assertEqual(result, {"doctor": ["doctor-profile"]})
-
     def test_settings_repr_hides_supabase_service_role_key(self) -> None:
         settings = Settings(
             app_env="development",
             frontend_url="http://localhost:5173",
             database_url=None,
             supabase_url="http://localhost:54321",
+            supabase_anon_key="public-key",
             supabase_service_role_key="private-service-role-key",
             sms_provider="mock",
         )
@@ -92,11 +52,11 @@ class SeedConfigTests(unittest.TestCase):
             ),
         )
 
-    def test_requires_phone_number_for_every_staff_role(self) -> None:
+    def test_requires_credentials_for_every_staff_role(self) -> None:
         environment = valid_environment()
-        del environment["SEED_DOCTOR_TWO_PHONE"]
+        del environment["SEED_DOCTOR_TWO_PASSWORD"]
 
-        with self.assertRaisesRegex(ValueError, "SEED_DOCTOR_TWO_PHONE"):
+        with self.assertRaisesRegex(ValueError, "SEED_DOCTOR_TWO_PASSWORD"):
             build_config(environment)
 
     def test_rejects_production_before_connecting(self) -> None:
@@ -130,9 +90,17 @@ class SeedConfigTests(unittest.TestCase):
             "postgresql+psycopg://user:pass@localhost/db",
         )
 
+    def test_supabase_url_must_be_absolute_http(self) -> None:
+        environment = valid_environment()
+        environment["SUPABASE_URL"] = "localhost:54321"
+
+        with self.assertRaisesRegex(ValueError, "absolute HTTP"):
+            build_config(environment)
+
     def test_remote_seed_requires_explicit_opt_in(self) -> None:
         environment = valid_environment()
         environment["DATABASE_URL"] = "postgresql://seed:secret@db.example.com/postgres"
+        environment["SUPABASE_URL"] = "https://clinic.supabase.co"
 
         with self.assertRaisesRegex(ValueError, "remote database"):
             build_config(environment)
@@ -146,14 +114,29 @@ class SeedConfigTests(unittest.TestCase):
         rendered = repr(config)
 
         self.assertNotIn("secret", rendered)
-        self.assertNotIn("db-secret", rendered)
+        self.assertNotIn("test-service-role-key", rendered)
+        self.assertNotIn("test-password", rendered)
 
-    def test_staff_seed_requires_distinct_e164_phone_numbers(self) -> None:
-        environment = valid_environment()
-        environment["SEED_PHARMACIST_PHONE"] = environment["SEED_RECEPTIONIST_PHONE"]
+    def test_staff_auth_seed_is_idempotent_and_does_not_assign_a_role(self) -> None:
+        admin = SupabaseAdmin("http://localhost:54321", "test-key")
+        created_payloads: list[dict[str, object]] = []
 
-        with self.assertRaisesRegex(ValueError, "distinct phone"):
-            build_config(environment)
+        def fake_request(method: str, path: str, payload: dict[str, object] | None = None) -> object:
+            if method == "GET":
+                return {"users": []}
+            if method == "POST":
+                assert payload is not None
+                created_payloads.append(payload)
+                return {"id": "test-auth-user-id"}
+            raise AssertionError(f"Unexpected Auth admin request: {method} {path}")
+
+        with patch.object(admin, "request", side_effect=fake_request):
+            first_id = admin.ensure_user("doctor@example.com", "temporary-test-password", "Test Doctor")
+            second_id = admin.ensure_user("doctor@example.com", "temporary-test-password", "Test Doctor")
+
+        self.assertEqual(first_id, second_id)
+        self.assertEqual(len(created_payloads), 1)
+        self.assertNotIn("role", created_payloads[0]["user_metadata"])
 
 
 if __name__ == "__main__":

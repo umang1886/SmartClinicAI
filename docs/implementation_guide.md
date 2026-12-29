@@ -75,8 +75,8 @@ APP_ENV=development
 FRONTEND_URL=http://localhost:5173
 DATABASE_URL=
 SUPABASE_URL=
+SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
-JWT_SIGNING_SECRET=
 SMS_PROVIDER=mock
 WHATSAPP_PROVIDER=mock
 VOICE_PROVIDER=mock
@@ -89,9 +89,6 @@ MISTRAL_API_KEY=
 MISTRAL_MODEL=
 TWILIO_ACCOUNT_SID=
 TWILIO_AUTH_TOKEN=
-TWILIO_API_KEY_SID=
-TWILIO_API_KEY_SECRET=
-TWILIO_VERIFY_SERVICE_SID=
 TWILIO_SMS_NUMBER=
 TWILIO_VOICE_NUMBER=
 TWILIO_WHATSAPP_NUMBER=whatsapp:+14155238886
@@ -104,6 +101,8 @@ JOBS_SECRET=
 `frontend/.env.example`
 ```
 VITE_API_URL=http://localhost:8000/api/v1
+VITE_SUPABASE_URL=
+VITE_SUPABASE_ANON_KEY=
 ```
 
 ## 5. Build phases
@@ -123,7 +122,7 @@ Each phase has tasks, a prompt and a check. Do not move on until the check passe
 
 ### Phase 2: Authentication and roles
 - Register, OTP, patient login, password reset, staff login, `require_role`, route guards, layouts for five panels.
-- Patient registration and staff sign-in use Twilio Verify through the backend. Set `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_VERIFY_SERVICE_SID`, and a strong `JWT_SIGNING_SECRET` in Railway. Patient passwords are hashed by the backend; staff are provisioned in `profiles` with a mobile number. Supabase Auth is not used for application authentication. `SMS_PROVIDER` remains for lab/pharmacy visit OTP messages.
+- Registration and password-reset OTPs use Supabase Auth directly. Configure the Supabase Phone provider with Twilio credentials and its SMS template in Supabase Authentication settings; backend `SMS_PROVIDER` variables control only backend-generated visit OTPs. A number listed under “Test Phone Numbers and OTPs” uses its configured fixed code and will not receive a real SMS, so remove production/test-recipient numbers from that list. Implement and test registration resend plus Supabase `verifyOtp`; never hardcode or bypass OTP verification.
 - **Check:**
   - [ ] Register page has no role field
   - [ ] Sending `role=doctor` in the request still creates a patient
@@ -145,7 +144,7 @@ Each phase has tasks, a prompt and a check. Do not move on until the check passe
 ### Phase 6: Laboratory panel
 - Visit OTP and grants, test selection, statuses, PDF upload, charges, patient report view, mock notification.
 - **Check:** no access without OTP; a wrong or expired OTP fails; the report is linked to the right visit; patient B cannot open patient A's file.
-- In local development/test, `SMS_PROVIDER=mock` writes only a masked number to the notification record and prints the visit OTP to the API console; the code is never returned by the API or stored as plaintext. For Railway visit OTPs, set `SMS_PROVIDER=twilio`, `TWILIO_SMS_NUMBER`, `TWILIO_ACCOUNT_SID`, and `TWILIO_AUTH_TOKEN`. Patient registration, password reset, and staff sign-in use the separate Twilio Verify configuration. Configure `SUPABASE_SERVICE_ROLE_KEY` only in the backend environment and apply the private report-storage migration before testing uploads.
+- In local development/test, `SMS_PROVIDER=mock` writes only a masked number to the notification record and prints the OTP to the API console; the code is never returned by the API or stored as plaintext. For Railway, set `SMS_PROVIDER=twilio`, `TWILIO_SMS_NUMBER` to an SMS-capable Twilio number in E.164 format, and keep `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` in Railway Variables. The verification code is sent to the patient's registered mobile; failed Twilio sends return an error instead of logging the code. Patient registration and password-reset OTPs are sent by Supabase Auth and must be configured separately in Supabase Authentication settings. Configure `SUPABASE_SERVICE_ROLE_KEY` only in the backend environment and apply the private report-storage migration before testing uploads.
 
 ### Phase 7: Pharmacy panel
 - Verification, dispensing with FEFO, inventory, batches, suppliers, purchases, returns, wastage, alerts, history.

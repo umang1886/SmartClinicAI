@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import json
 import os
-import re
 import sys
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
@@ -24,23 +26,31 @@ load_dotenv(BACKEND_DIR / ".env", override=False)
 class StaffSeed:
     role: str
     email_env: str
-    phone_env: str
+    password_env: str = field(repr=False)
     full_name: str
 
 
 STAFF_SEEDS = (
-    StaffSeed("receptionist", "SEED_RECEPTIONIST_EMAIL", "SEED_RECEPTIONIST_PHONE", "Seed Receptionist"),
-    StaffSeed("doctor", "SEED_DOCTOR_ONE_EMAIL", "SEED_DOCTOR_ONE_PHONE", "Dr. Arjun"),
-    StaffSeed("doctor", "SEED_DOCTOR_TWO_EMAIL", "SEED_DOCTOR_TWO_PHONE", "Dr. Nitesh"),
-    StaffSeed("lab_staff", "SEED_LAB_STAFF_EMAIL", "SEED_LAB_STAFF_PHONE", "Seed Lab Staff"),
-    StaffSeed("pharmacist", "SEED_PHARMACIST_EMAIL", "SEED_PHARMACIST_PHONE", "Seed Pharmacist"),
+    StaffSeed("receptionist", "SEED_RECEPTIONIST_EMAIL", "SEED_RECEPTIONIST_PASSWORD", "Seed Receptionist"),
+    StaffSeed("doctor", "SEED_DOCTOR_ONE_EMAIL", "SEED_DOCTOR_ONE_PASSWORD", "Dr. Arjun"),
+    StaffSeed("doctor", "SEED_DOCTOR_TWO_EMAIL", "SEED_DOCTOR_TWO_PASSWORD", "Dr. Nitesh"),
+    StaffSeed("lab_staff", "SEED_LAB_STAFF_EMAIL", "SEED_LAB_STAFF_PASSWORD", "Seed Lab Staff"),
+    StaffSeed("pharmacist", "SEED_PHARMACIST_EMAIL", "SEED_PHARMACIST_PASSWORD", "Seed Pharmacist"),
 )
+
+
+class SupabaseAdminError(RuntimeError):
+    def __init__(self, status_code: int, method: str, path: str) -> None:
+        super().__init__(f"Supabase Auth admin request failed with HTTP {status_code} ({method} {path}).")
+        self.status_code = status_code
 
 
 @dataclass(frozen=True)
 class SeedConfig:
     app_env: str
     database_url: str = field(repr=False)
+    supabase_url: str
+    service_role_key: str = field(repr=False)
     staff: tuple[tuple[StaffSeed, str, str], ...] = field(repr=False)
 
 
@@ -50,11 +60,28 @@ def build_config(env: dict[str, str]) -> SeedConfig:
         raise ValueError("Set APP_ENV=development or APP_ENV=test; production and unset environments cannot be seeded.")
 
     database_url = env.get("DATABASE_URL", "").strip()
-    if not database_url:
-        raise ValueError("Missing required configuration: DATABASE_URL.")
+    supabase_url = env.get("SUPABASE_URL", "").strip().rstrip("/")
+    service_role_key = env.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    missing = [
+        name
+        for name, value in (
+            ("DATABASE_URL", database_url),
+            ("SUPABASE_URL", supabase_url),
+            ("SUPABASE_SERVICE_ROLE_KEY", service_role_key),
+        )
+        if not value
+    ]
+    if missing:
+        raise ValueError(f"Missing required configuration: {', '.join(missing)}.")
+    if urlparse(supabase_url).scheme not in {"http", "https"} or not urlparse(supabase_url).netloc:
+        raise ValueError("SUPABASE_URL must be an absolute HTTP or HTTPS URL.")
     database_host = make_url(normalize_database_url(database_url)).host
+    supabase_host = urlparse(supabase_url).hostname
     local_hosts = {"localhost", "127.0.0.1", "::1"}
-    if database_host not in local_hosts and env.get("SEED_ALLOW_REMOTE_DATABASE", "").strip().lower() != "true":
+    if (
+        (database_host not in local_hosts or supabase_host not in local_hosts)
+        and env.get("SEED_ALLOW_REMOTE_DATABASE", "").strip().lower() != "true"
+    ):
         raise ValueError(
             "Refusing to seed a remote database by default; set SEED_ALLOW_REMOTE_DATABASE=true "
             "only for a non-production development project."
@@ -62,30 +89,27 @@ def build_config(env: dict[str, str]) -> SeedConfig:
 
     staff: list[tuple[StaffSeed, str, str]] = []
     seen_emails: set[str] = set()
-    seen_phones: set[str] = set()
     missing_staff: list[str] = []
     for spec in STAFF_SEEDS:
         email = env.get(spec.email_env, "").strip().lower()
-        phone = env.get(spec.phone_env, "").strip()
-        if not phone:
-            missing_staff.append(spec.phone_env)
-        if phone and not re.fullmatch(r"\+[1-9]\d{7,14}", phone):
-            raise ValueError(f"{spec.phone_env} must be a phone number in E.164 format.")
+        password = env.get(spec.password_env, "")
+        if not email:
+            missing_staff.append(spec.email_env)
+        if not password:
+            missing_staff.append(spec.password_env)
         if email and email in seen_emails:
             raise ValueError("Each seeded staff account must use a distinct email address.")
-        if phone and phone in seen_phones:
-            raise ValueError("Each seeded staff account must use a distinct phone number.")
         if email:
             seen_emails.add(email)
-        if phone:
-            seen_phones.add(phone)
-        staff.append((spec, email, phone))
+        staff.append((spec, email, password))
     if missing_staff:
-        raise ValueError(f"Missing staff phone configuration: {', '.join(missing_staff)}.")
+        raise ValueError(f"Missing staff seed configuration: {', '.join(missing_staff)}.")
 
     return SeedConfig(
         app_env=app_env,
         database_url=normalize_database_url(database_url),
+        supabase_url=supabase_url,
+        service_role_key=service_role_key,
         staff=tuple(staff),
     )
 
@@ -96,6 +120,93 @@ def normalize_database_url(database_url: str) -> str:
     if database_url.startswith("postgresql://"):
         return "postgresql+psycopg://" + database_url.removeprefix("postgresql://")
     return database_url
+
+
+class SupabaseAdmin:
+    def __init__(self, base_url: str, service_role_key: str) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.service_role_key = service_role_key
+        self._users: list[dict[str, Any]] | None = None
+
+    def request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
+        body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        request = Request(
+            f"{self.base_url}{path}",
+            data=body,
+            method=method,
+            headers={
+                "apikey": self.service_role_key,
+                "Authorization": f"Bearer {self.service_role_key}",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urlopen(request, timeout=20) as response:
+                content = response.read()
+        except HTTPError as error:
+            raise SupabaseAdminError(error.code, method, path) from None
+        except URLError as error:
+            raise RuntimeError(f"Could not reach the Supabase Auth admin API ({method} {path}).") from error
+        if not content:
+            return None
+        return json.loads(content)
+
+    def list_users(self) -> list[dict[str, Any]]:
+        if self._users is not None:
+            return self._users
+        page = 1
+        users: list[dict[str, Any]] = []
+        while True:
+            result = self.request("GET", f"/auth/v1/admin/users?page={page}&per_page=1000")
+            page_users = result.get("users", []) if isinstance(result, dict) else result
+            if not isinstance(page_users, list):
+                raise RuntimeError("Supabase Auth returned an unexpected user list.")
+            users.extend(page_users)
+            if len(page_users) < 1000:
+                self._users = users
+                return users
+            page += 1
+
+    def ensure_user(self, email: str, password: str, full_name: str) -> str:
+        existing = self._find_user(email)
+        if existing:
+            return str(existing["id"])
+        try:
+            result = self.request(
+                "POST",
+                "/auth/v1/admin/users",
+                {
+                    "email": email,
+                    "password": password,
+                    "email_confirm": True,
+                    "user_metadata": {"full_name": full_name},
+                },
+            )
+        except SupabaseAdminError as error:
+            if error.status_code not in {400, 409, 422}:
+                raise
+            # A duplicate email can result from another seed process racing this insert.
+            self._users = None
+            existing = self._find_user(email)
+            if existing:
+                return str(existing["id"])
+            raise
+        if not isinstance(result, dict) or not result.get("id"):
+            raise RuntimeError("Supabase Auth did not return an ID for the seeded staff account.")
+        if self._users is not None:
+            self._users.append({"id": result["id"], "email": email})
+        return str(result["id"])
+
+    def _find_user(self, email: str) -> dict[str, Any] | None:
+        normalized_email = email.casefold()
+        return next(
+            (
+                user
+                for user in self.list_users()
+                if str(user.get("email", "")).casefold() == normalized_email
+            ),
+            None,
+        )
 
 
 def insert_if_missing(
@@ -132,60 +243,29 @@ def insert_if_missing(
 
 def seed_staff_profiles(
     connection: Connection,
+    admin: SupabaseAdmin,
     staff: tuple[tuple[StaffSeed, str, str], ...],
 ) -> dict[str, list[Any]]:
     profile_ids: dict[str, list[Any]] = {}
-    for spec, email, phone in staff:
-        existing = connection.execute(
+    for spec, email, password in staff:
+        user_id = admin.ensure_user(email, password, spec.full_name)
+        result = connection.execute(
             text(
                 """
-                select id, role
-                from public.profiles
-                where phone = :phone
-                   or (:email is not null and lower(email) = lower(:email))
-                limit 2
+                insert into public.profiles (id, role, full_name, email)
+                values (:id, :role, :full_name, :email)
+                on conflict (id) do update
+                set full_name = excluded.full_name, email = excluded.email
+                where public.profiles.role = excluded.role
+                returning id
                 """
             ),
-            {"phone": phone, "email": email or None},
-        ).mappings().all()
-        if len(existing) > 1:
-            raise RuntimeError("Multiple staff profiles already use a seeded phone number.")
-        if existing:
-            if existing[0]["role"] != spec.role:
-                raise RuntimeError("A seeded phone number is already assigned to a different staff role.")
-            result = connection.execute(
-                text(
-                    """
-                    update public.profiles
-                    set full_name = :full_name, email = :email, phone = :phone
-                    where id = :id
-                    returning id
-                    """
-                ),
-                {
-                    "id": existing[0]["id"],
-                    "full_name": spec.full_name,
-                    "email": email or None,
-                    "phone": phone,
-                },
-            ).scalar_one()
-        else:
-            result = connection.execute(
-                text(
-                    """
-                    insert into public.profiles (id, role, full_name, email, phone)
-                    values (:id, :role, :full_name, :email, :phone)
-                    returning id
-                    """
-                ),
-                {
-                    "id": uuid4(),
-                    "role": spec.role,
-                    "full_name": spec.full_name,
-                    "email": email or None,
-                    "phone": phone,
-                },
-            ).scalar_one()
+            {"id": user_id, "role": spec.role, "full_name": spec.full_name, "email": email},
+        ).scalar_one_or_none()
+        if result is None:
+            raise RuntimeError(
+                f"Existing profile for seeded account {email} has a different role; refusing to change it."
+            )
         profile_ids.setdefault(spec.role, []).append(result)
     return profile_ids
 
@@ -357,10 +437,11 @@ def seed_catalog(connection: Connection, doctor_profile_ids: list[Any]) -> dict[
 
 
 def run_seed(config: SeedConfig) -> None:
+    admin = SupabaseAdmin(config.supabase_url, config.service_role_key)
     engine = create_engine(config.database_url, pool_pre_ping=True, hide_parameters=True)
     try:
         with engine.begin() as connection:
-            profile_ids = seed_staff_profiles(connection, config.staff)
+            profile_ids = seed_staff_profiles(connection, admin, config.staff)
             counts = seed_catalog(connection, profile_ids["doctor"])
             counts["staff_profiles"] = sum(len(ids) for ids in profile_ids.values())
         print("Seed completed. Existing records were kept; no passwords or patient records were printed.")
