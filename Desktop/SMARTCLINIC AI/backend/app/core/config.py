@@ -1,0 +1,78 @@
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+load_dotenv(BACKEND_DIR / ".env", override=False)
+
+
+@dataclass(frozen=True)
+class Settings:
+    app_env: str
+    frontend_url: str
+    database_url: str | None
+    supabase_url: str | None
+    supabase_anon_key: str | None
+    supabase_service_role_key: str | None = field(repr=False)
+    sms_provider: str
+    pharmacy_near_expiry_days: int = 60
+    payment_provider: str = "mock"
+    razorpay_key_id: str | None = None
+    razorpay_key_secret: str | None = field(default=None, repr=False)
+    razorpay_webhook_secret: str | None = field(default=None, repr=False)
+    ai_provider: str = "mock"
+    gemini_api_key: str | None = field(default=None, repr=False)
+    gemini_model: str | None = None
+    whatsapp_provider: str = "mock"
+    voice_provider: str = "mock"
+    twilio_account_sid: str | None = None
+    twilio_auth_token: str | None = field(default=None, repr=False)
+    twilio_voice_number: str | None = None
+    twilio_whatsapp_number: str | None = None
+    public_api_url: str | None = None
+    mistral_api_key: str | None = field(default=None, repr=False)
+    mistral_model: str | None = None
+    jobs_secret: str | None = field(default=None, repr=False)
+
+
+def _pharmacy_near_expiry_days() -> int:
+    value = os.getenv("PHARMACY_NEAR_EXPIRY_DAYS", "60").strip()
+    try:
+        days = int(value)
+    except ValueError as error:
+        raise ValueError("PHARMACY_NEAR_EXPIRY_DAYS must be a positive integer.") from error
+    if days <= 0:
+        raise ValueError("PHARMACY_NEAR_EXPIRY_DAYS must be a positive integer.")
+    return days
+
+
+def get_settings() -> Settings:
+    return Settings(
+        app_env=os.getenv("APP_ENV", "development").strip().lower(),
+        frontend_url=os.getenv("FRONTEND_URL", "http://localhost:5173").strip(),
+        database_url=os.getenv("DATABASE_URL", "").strip() or None,
+        supabase_url=os.getenv("SUPABASE_URL", "").strip().rstrip("/") or None,
+        supabase_anon_key=os.getenv("SUPABASE_ANON_KEY", "").strip() or None,
+        supabase_service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip() or None,
+        sms_provider=os.getenv("SMS_PROVIDER", "mock").strip().lower(),
+        pharmacy_near_expiry_days=_pharmacy_near_expiry_days(),
+        payment_provider=os.getenv("PAYMENT_PROVIDER", "mock").strip().lower(),
+        razorpay_key_id=os.getenv("RAZORPAY_KEY_ID", "").strip() or None,
+        razorpay_key_secret=os.getenv("RAZORPAY_KEY_SECRET", "").strip() or None,
+        razorpay_webhook_secret=os.getenv("RAZORPAY_WEBHOOK_SECRET", "").strip() or None,
+        ai_provider=os.getenv("AI_PROVIDER", "mock").strip().lower(),
+        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip() or None,
+        gemini_model=os.getenv("GEMINI_MODEL", "").strip() or None,
+        whatsapp_provider=os.getenv("WHATSAPP_PROVIDER", "mock").strip().lower(),
+        voice_provider=os.getenv("VOICE_PROVIDER", "mock").strip().lower(),
+        twilio_account_sid=os.getenv("TWILIO_ACCOUNT_SID", "").strip() or None,
+        twilio_auth_token=os.getenv("TWILIO_AUTH_TOKEN", "").strip() or None,
+        twilio_voice_number=os.getenv("TWILIO_VOICE_NUMBER", "").strip() or None,
+        twilio_whatsapp_number=os.getenv("TWILIO_WHATSAPP_NUMBER", "").strip() or None,
+        public_api_url=os.getenv("PUBLIC_API_URL", "").strip().rstrip("/") or None,
+        mistral_api_key=os.getenv("MISTRAL_API_KEY", "").strip() or None,
+        mistral_model=os.getenv("MISTRAL_MODEL", "").strip() or None,
+        jobs_secret=os.getenv("JOBS_SECRET", "").strip() or None,
+    )
