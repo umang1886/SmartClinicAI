@@ -1,3 +1,4 @@
+import json
 import hmac
 from typing import Annotated
 from uuid import UUID
@@ -121,12 +122,15 @@ def request_voice_booking_call(
                 :patient_id,
                 'outbound',
                 'requested',
-                '{"kind":"booking","step":"doctor","attempts":0}'::jsonb
+                CAST(:session_data AS jsonb)
             )
             returning id
             """
         ),
-        {"patient_id": profile.patient_id},
+        {
+            "patient_id": profile.patient_id,
+            "session_data": json.dumps({"kind": "booking", "step": "doctor", "attempts": 0}),
+        },
     ).scalar_one()
     db.commit()
     if settings.voice_provider == "twilio":

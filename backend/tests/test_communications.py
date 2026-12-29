@@ -9,6 +9,8 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import text
+
 from app.api.communications import request_voice_booking_call
 from app.api.communications import run_scheduled_jobs
 from app.core.errors import APIError
@@ -268,6 +270,48 @@ class CommunicationTests(unittest.TestCase):
 
         self.assertEqual(error.exception.detail["code"], "CALL_CONSENT_REQUIRED")
         self.assertEqual(len(db.statements), 1)
+
+    def test_patient_call_binds_booking_state_as_json(self) -> None:
+        patient_id = uuid4()
+        profile = AuthProfile(
+            id=uuid4(),
+            role="patient",
+            full_name="Patient",
+            email="patient@example.com",
+            is_active=True,
+            patient_id=patient_id,
+        )
+        db = RecordingSession(first_row={"phone": "+919876543210", "consent_calls": True})
+
+        with (
+            patch(
+                "app.api.communications.get_settings",
+                return_value=SimpleNamespace(
+                    voice_provider="twilio",
+                    mistral_api_key="test-key",
+                    mistral_model="test-model",
+                ),
+            ),
+            patch(
+                "app.api.communications.public_webhook_url",
+                side_effect=lambda path: f"https://clinic.example/api/v1/{path}",
+            ),
+            patch("app.api.communications.start_outbound_call", return_value="CA123"),
+        ):
+            result = request_voice_booking_call(profile, db)  # type: ignore[arg-type]
+
+        insert_index = next(
+            index for index, query in enumerate(db.statements) if "insert into public.call_logs" in query
+        )
+        bound_parameters = text(db.statements[insert_index]).compile().params
+        self.assertEqual(set(bound_parameters), {"patient_id", "session_data"})
+        parameters = db.parameters[insert_index]
+        assert isinstance(parameters, dict)
+        self.assertEqual(
+            json.loads(parameters["session_data"]),
+            {"kind": "booking", "step": "doctor", "attempts": 0},
+        )
+        self.assertEqual(result.status, "requested")
 
     def test_follow_up_call_consent_updates_are_audited(self) -> None:
         from app.api.communications import update_communication_consents
