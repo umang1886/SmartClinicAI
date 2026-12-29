@@ -1,3 +1,4 @@
+import logging
 import json
 import hmac
 from typing import Annotated
@@ -25,6 +26,7 @@ from app.services.jobs import run_due_jobs, schedule_reminder_retry
 from app.services.voice_booking import handle_booking_voice_turn
 
 router = APIRouter(tags=["communications"])
+logger = logging.getLogger(__name__)
 patient_profile = Annotated[AuthProfile, Depends(require_role("patient"))]
 database_session = Annotated[Session, Depends(get_db)]
 
@@ -196,7 +198,22 @@ async def twilio_voice_webhook(
     signature: Annotated[str | None, Header(alias="X-Twilio-Signature")] = None,
 ) -> Response:
     parameters = await _twilio_form(request, signature)
-    speech = parameters.get("SpeechResult") or parameters.get("Digits", "")
+    speech_result = parameters.get("SpeechResult", "").strip()
+    digits = parameters.get("Digits", "").strip()
+    speech = speech_result or digits
+    confidence = parameters.get("Confidence")
+    try:
+        confidence_score = float(confidence) if confidence else None
+    except ValueError:
+        confidence_score = None
+    if confidence_score is not None and not 0 <= confidence_score <= 1:
+        confidence_score = None
+    logger.info(
+        "Twilio voice input received: type=%s present=%s confidence=%s",
+        "speech" if speech_result else "dtmf" if digits else "empty",
+        bool(speech),
+        confidence_score,
+    )
     action_url = public_webhook_url(f"webhooks/twilio/voice?session_id={session_id}")
     twiml = handle_booking_voice_turn(db, session_id, speech, action_url)
     return Response(content=twiml, media_type="application/xml")

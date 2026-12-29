@@ -265,6 +265,8 @@ class CommunicationTests(unittest.TestCase):
 
         prompt = post.call_args.kwargs["json"]["messages"][1]["content"]
         self.assertIn("speaking Hindi", prompt)
+        self.assertIn("Latin-letter transliteration", prompt)
+        self.assertIn("natural mixing with English", prompt)
         self.assertIn("transliterated into Latin script", prompt)
         self.assertEqual(result.doctor_name, "Arjun")
 
@@ -422,11 +424,11 @@ class CommunicationTests(unittest.TestCase):
 
     def test_voice_booking_digit_selects_localized_speech_and_voice(self) -> None:
         choices = (
-            ("1", "en", "en-IN", "Google.en-IN-Chirp3-HD-Aoede"),
-            ("2", "hi", "hi-IN", "Google.hi-IN-Chirp3-HD-Aoede"),
-            ("3", "gu", "gu-IN", "Google.gu-IN-Chirp3-HD-Aoede"),
+            ("1", "en", "en-IN", "Google.en-IN-Chirp3-HD-Aoede", "experimental_conversations"),
+            ("2", "hi", "hi-IN", "Google.hi-IN-Chirp3-HD-Aoede", "experimental_conversations"),
+            ("3", "gu", "gu-IN", "Google.gu-IN-Chirp3-HD-Aoede", None),
         )
-        for digit, language, locale, voice in choices:
+        for digit, language, locale, voice, speech_model in choices:
             with self.subTest(language=language):
                 session_id = uuid4()
                 state = {
@@ -452,6 +454,8 @@ class CommunicationTests(unittest.TestCase):
                 self.assertIsNotNone(gather)
                 assert gather is not None
                 self.assertEqual(gather.get("language"), locale)
+                self.assertEqual(gather.get("speechModel"), speech_model)
+                self.assertEqual(gather.get("speechTimeout"), "5")
                 say = gather.find("Say")
                 self.assertIsNotNone(say)
                 assert say is not None

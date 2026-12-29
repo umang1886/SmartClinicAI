@@ -28,6 +28,11 @@ VOICE_LANGUAGES: dict[str, VoiceLanguage] = {
     "gu": {"locale": "gu-IN", "voice": "Google.gu-IN-Chirp3-HD-Aoede"},
 }
 
+VOICE_SPEECH_MODELS = {
+    "en": "experimental_conversations",
+    "hi": "experimental_conversations",
+}
+
 VOICE_PROMPTS: dict[str, dict[str, str]] = {
     "en": {
         "language_menu": (
@@ -37,10 +42,12 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
         "language_retry": "Sorry, I didn't get that. For English, press 1. Hindi, press 2. Gujarati, press 3.",
         "language_failed": "I couldn't hear your language choice. Please call again. Goodbye.",
         "welcome": (
-            "Hi, this is SmartClinic calling. I'd be happy to help you book an appointment. "
-            "Which doctor or speciality would you prefer?"
+            "Hi, this is SmartClinic calling to help with an appointment. "
+            "Which doctor would you like to see? You can tell me their name or the kind of doctor you need."
         ),
-        "doctor_missing": "Sorry, I couldn't find that doctor or speciality. Could you say the name again?",
+        "doctor_missing": (
+            "Sorry, I didn't catch that. Please tell me the doctor's name, or what kind of doctor you need."
+        ),
         "doctors_found": "I found {doctors}. Which doctor would you like to see?",
         "doctor_selected": "Of course. I'll look for an appointment with Dr. {doctor}. What date works best for you?",
         "future_date": "I didn't catch a future date. Which date would work best for you?",
@@ -75,9 +82,11 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
         "welcome": (
             "नमस्ते, यह स्मार्टक्लिनिक से कॉल है। "
             "मैं आपकी अपॉइंटमेंट बुक करने में खुशी से मदद करूँगा। "
-            "आप किस डॉक्टर या विशेषज्ञता के लिए अपॉइंटमेंट चाहेंगे?"
+            "आप किस डॉक्टर से मिलना चाहेंगे? नाम बताइए, या किस तरह के डॉक्टर की ज़रूरत है।"
         ),
-        "doctor_missing": "माफ़ कीजिए, मुझे यह डॉक्टर या विशेषज्ञता नहीं मिली। कृपया नाम फिर से बताइए।",
+        "doctor_missing": (
+            "माफ़ कीजिए, मैं समझ नहीं पाया। डॉक्टर का नाम बताइए, या बताइए कि आपको किस तरह का डॉक्टर चाहिए।"
+        ),
         "doctors_found": "मुझे ये डॉक्टर मिले: {doctors}। आप इनमें से किस डॉक्टर से मिलना चाहेंगे?",
         "doctor_selected": "बहुत अच्छा। मैं डॉ. {doctor} के साथ अपॉइंटमेंट देखता हूँ। आप किस तारीख को आना चाहेंगे?",
         "future_date": "माफ़ कीजिए, मैं तारीख ठीक से नहीं समझ पाया। आप किस भविष्य की तारीख को आना चाहेंगे?",
@@ -115,9 +124,11 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
         "welcome": (
             "નમસ્તે, આ સ્માર્ટક્લિનિક તરફથી ફોન છે. "
             "તમારી એપોઇન્ટમેન્ટ બુક કરવામાં હું ખુશીથી મદદ કરીશ. "
-            "તમારે કયા ડૉક્ટર અથવા વિશેષતા માટે એપોઇન્ટમેન્ટ જોઈએ છે?"
+            "તમારે કયા ડૉક્ટરને મળવું છે? નામ કહો, અથવા કેવા ડૉક્ટરની જરૂર છે તે કહો."
         ),
-        "doctor_missing": "માફ કરશો, આ ડૉક્ટર અથવા વિશેષતા મળી નથી. કૃપા કરીને નામ ફરીથી કહેશો?",
+        "doctor_missing": (
+            "માફ કરશો, હું સમજી શક્યો નહીં. ડૉક્ટરનું નામ કહો, અથવા કેવા ડૉક્ટરની જરૂર છે તે કહો."
+        ),
         "doctors_found": "મને આ ડૉક્ટરો મળ્યા: {doctors}. તમે કોની સાથે એપોઇન્ટમેન્ટ લેવા માંગો છો?",
         "doctor_selected": "બરાબર. હું ડૉ. {doctor} સાથેની એપોઇન્ટમેન્ટ તપાસું છું. તમે કઈ તારીખે આવવા માંગો છો?",
         "future_date": "માફ કરશો, તારીખ બરાબર સમજાઈ નહીં. તમે કઈ આવનારી તારીખે આવવા માંગો છો?",
@@ -187,18 +198,22 @@ def _say(message: str, language: str = "en") -> str:
 def _gather(message: str, action_url: str, language: str = "en") -> str:
     response = ET.Element("Response")
     voice = _voice_language(language)
+    gather_attributes = {
+        "action": action_url,
+        "input": "speech",
+        "language": voice["locale"],
+        "method": "POST",
+        "speechTimeout": "5",
+        "timeout": "5",
+        "actionOnEmptyResult": "true",
+    }
+    speech_model = VOICE_SPEECH_MODELS.get(language)
+    if speech_model:
+        gather_attributes["speechModel"] = speech_model
     gather = ET.SubElement(
         response,
         "Gather",
-        {
-            "action": action_url,
-            "input": "speech",
-            "language": voice["locale"],
-            "method": "POST",
-            "speechTimeout": "auto",
-            "timeout": "5",
-            "actionOnEmptyResult": "true",
-        },
+        gather_attributes,
     )
     ET.SubElement(gather, "Say", {"language": voice["locale"], "voice": voice["voice"]}).text = message
     ET.SubElement(response, "Say", {"language": voice["locale"], "voice": voice["voice"]}).text = (
@@ -348,6 +363,12 @@ def handle_booking_voice_turn(
     language = state.get("language", "en")
     if not isinstance(language, str) or language not in VOICE_LANGUAGES:
         language = "en"
+    logger.info(
+        "Voice booking input received: language=%s step=%s speech_present=%s",
+        language,
+        state.get("step", "doctor"),
+        bool(speech.strip()),
+    )
     if not row["consent_calls"]:
         _save_session(db, session_id, state, "fallback")
         db.commit()
@@ -393,6 +414,16 @@ def handle_booking_voice_turn(
         return _say(_prompt(language, "parser_error"), language)
 
     step = state.get("step", "doctor")
+    logger.info(
+        "Voice booking fields parsed: language=%s step=%s doctor=%s speciality=%s date=%s slot=%s confirmation=%s",
+        language,
+        step,
+        intent.doctor_name is not None,
+        intent.speciality is not None,
+        intent.appointment_date is not None,
+        intent.slot_choice is not None,
+        intent.confirmation != "unclear",
+    )
     if step == "doctor":
         candidates = _find_doctors(db, intent.doctor_name, intent.speciality)
         if not candidates:
