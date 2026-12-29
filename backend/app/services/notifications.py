@@ -10,12 +10,13 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import APIError
+from app.services.communications import send_sms_message
 from app.services.laboratory import mask_phone
 
 logger = logging.getLogger(__name__)
 INDIA_TIME = ZoneInfo("Asia/Kolkata")
 
-def deliver_mock_verification_otp(
+def deliver_verification_otp(
     db: Session,
     patient_id: UUID,
     phone: str,
@@ -23,10 +24,21 @@ def deliver_mock_verification_otp(
     purpose: Literal["lab", "pharmacy"],
 ) -> None:
     settings = get_settings()
-    if settings.sms_provider != "mock" or settings.app_env not in {"development", "test"}:
-        raise APIError(503, "SMS_UNAVAILABLE", "A non-production SMS provider is required for verification.")
     masked_phone = mask_phone(phone)
-    logger.warning("Mock %s verification SMS to %s: code %s", purpose, masked_phone, code)
+    if settings.sms_provider == "mock":
+        if settings.app_env not in {"development", "test"}:
+            raise APIError(503, "SMS_MOCK_DISABLED", "Mock SMS is disabled outside development and test.")
+        logger.warning("Mock %s verification SMS to %s: code %s", purpose, masked_phone, code)
+        delivery_mode = "mock"
+        provider_message_id = None
+    elif settings.sms_provider == "twilio":
+        provider_message_id = send_sms_message(
+            phone,
+            f"Your SmartClinic verification code is {code}. It expires in 5 minutes. Do not share it.",
+        )
+        delivery_mode = "twilio"
+    else:
+        raise APIError(503, "SMS_PROVIDER_INVALID", "Configure SMS_PROVIDER as mock or twilio.")
     db.execute(
         text(
             """
@@ -37,7 +49,13 @@ def deliver_mock_verification_otp(
         {
             "patient_id": patient_id,
             "template": f"{purpose}_visit_verification",
-            "payload": json.dumps({"masked_phone": masked_phone, "delivery_mode": "mock"}),
+            "payload": json.dumps(
+                {
+                    "masked_phone": masked_phone,
+                    "delivery_mode": delivery_mode,
+                    "provider_message_id": provider_message_id,
+                }
+            ),
         },
     )
 

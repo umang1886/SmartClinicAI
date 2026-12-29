@@ -89,6 +89,7 @@ MISTRAL_API_KEY=
 MISTRAL_MODEL=
 TWILIO_ACCOUNT_SID=
 TWILIO_AUTH_TOKEN=
+TWILIO_SMS_NUMBER=
 TWILIO_VOICE_NUMBER=
 TWILIO_WHATSAPP_NUMBER=whatsapp:+14155238886
 TWILIO_WHATSAPP_APPOINTMENT_TEMPLATE_SID=HXb5b62575e6e4ff6129ad7c8efe1f983e
@@ -143,7 +144,7 @@ Each phase has tasks, a prompt and a check. Do not move on until the check passe
 ### Phase 6: Laboratory panel
 - Visit OTP and grants, test selection, statuses, PDF upload, charges, patient report view, mock notification.
 - **Check:** no access without OTP; a wrong or expired OTP fails; the report is linked to the right visit; patient B cannot open patient A's file.
-- In local development/test, `SMS_PROVIDER=mock` writes only a masked number to the notification record and prints the OTP to the API console; the code is never returned by the API or stored as plaintext. Mock delivery is rejected outside development/test. Configure `SUPABASE_SERVICE_ROLE_KEY` only in the backend environment and apply the private report-storage migration before testing uploads.
+- In local development/test, `SMS_PROVIDER=mock` writes only a masked number to the notification record and prints the OTP to the API console; the code is never returned by the API or stored as plaintext. For Railway, set `SMS_PROVIDER=twilio`, `TWILIO_SMS_NUMBER` to an SMS-capable Twilio number in E.164 format, and keep `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN` in Railway Variables. The verification code is sent to the patient's registered mobile; failed Twilio sends return an error instead of logging the code. Patient registration and password-reset OTPs are sent by Supabase Auth and must be configured separately in Supabase Authentication settings. Configure `SUPABASE_SERVICE_ROLE_KEY` only in the backend environment and apply the private report-storage migration before testing uploads.
 
 ### Phase 7: Pharmacy panel
 - Verification, dispensing with FEFO, inventory, batches, suppliers, purchases, returns, wastage, alerts, history.

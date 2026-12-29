@@ -225,7 +225,7 @@ class CommunicationTests(unittest.TestCase):
             ),
             self.assertLogs("app.services.notifications", level="WARNING") as logs,
         ):
-            notifications.deliver_mock_verification_otp(
+            notifications.deliver_verification_otp(
                 db,  # type: ignore[arg-type]
                 patient_id,
                 "+919876543210",
@@ -236,6 +236,68 @@ class CommunicationTests(unittest.TestCase):
         self.assertIn("Mock lab verification SMS", logs.output[0])
         self.assertIn("code 654321", logs.output[0])
         self.assertNotIn("+919876543210", logs.output[0])
+
+    def test_visit_verification_otp_is_sent_by_twilio_sms(self) -> None:
+        db = RecordingSession()
+        patient_id = uuid4()
+        with (
+            patch.object(
+                notifications,
+                "get_settings",
+                return_value=SimpleNamespace(sms_provider="twilio", app_env="production"),
+            ),
+            patch.object(
+                notifications,
+                "send_sms_message",
+                return_value="SM123",
+            ) as send_sms,
+        ):
+            notifications.deliver_verification_otp(
+                db,  # type: ignore[arg-type]
+                patient_id,
+                "+919876543210",
+                "654321",
+                "lab",
+            )
+
+        send_sms.assert_called_once_with(
+            "+919876543210",
+            "Your SmartClinic verification code is 654321. It expires in 5 minutes. Do not share it.",
+        )
+        self.assertEqual(len(db.statements), 1)
+        notification_parameters = db.parameters[0]
+        self.assertIsInstance(notification_parameters, dict)
+        payload = json.loads(str(notification_parameters["payload"]))
+        self.assertEqual(payload["delivery_mode"], "twilio")
+        self.assertEqual(payload["provider_message_id"], "SM123")
+        self.assertNotIn("654321", str(payload))
+
+    def test_twilio_sms_uses_configured_sms_sender(self) -> None:
+        with (
+            patch.object(
+                communications,
+                "get_settings",
+                return_value=SimpleNamespace(
+                    sms_provider="twilio",
+                    app_env="production",
+                    twilio_account_sid="AC-test",
+                    twilio_auth_token="test-token",
+                    twilio_sms_number="+15005550006",
+                ),
+            ),
+            patch.object(communications, "_twilio_request", return_value="SM123") as request,
+        ):
+            result = communications.send_sms_message("+919876543210", "Your code is 123456.")
+
+        self.assertEqual(result, "SM123")
+        request.assert_called_once_with(
+            "Messages.json",
+            {
+                "From": "+15005550006",
+                "To": "+919876543210",
+                "Body": "Your code is 123456.",
+            },
+        )
 
     def test_twilio_rejection_logs_http_status_and_provider_code_only(self) -> None:
         response = SimpleNamespace(

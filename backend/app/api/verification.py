@@ -21,7 +21,7 @@ from app.schemas.laboratory import (
 )
 from app.schemas.pharmacy import PharmacyPrescriptionItem, PharmacyVerificationGrantResponse
 from app.services.laboratory import hash_verification_code, mask_phone, verification_code_matches
-from app.services.notifications import deliver_mock_verification_otp
+from app.services.notifications import deliver_verification_otp
 
 router = APIRouter(prefix="/verification", tags=["verification"])
 verification_staff_role = require_role("lab_staff", "pharmacist")
@@ -143,7 +143,7 @@ def request_lab_verification(
             "expires_at": datetime.now(timezone.utc) + OTP_LIFETIME,
         },
     )
-    deliver_mock_verification_otp(
+    deliver_verification_otp(
         db,
         patient["id"],
         str(patient["phone"]),

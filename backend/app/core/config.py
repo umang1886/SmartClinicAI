@@ -32,6 +32,7 @@ class Settings:
     voice_provider: str = "mock"
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = field(default=None, repr=False)
+    twilio_sms_number: str | None = None
     twilio_voice_number: str | None = None
     twilio_whatsapp_number: str | None = None
     twilio_whatsapp_appointment_template_sid: str = TWILIO_WHATSAPP_SANDBOX_TEMPLATE_SID
@@ -80,6 +81,7 @@ def get_settings() -> Settings:
         voice_provider=os.getenv("VOICE_PROVIDER", "mock").strip().lower(),
         twilio_account_sid=os.getenv("TWILIO_ACCOUNT_SID", "").strip() or None,
         twilio_auth_token=os.getenv("TWILIO_AUTH_TOKEN", "").strip() or None,
+        twilio_sms_number=os.getenv("TWILIO_SMS_NUMBER", "").strip() or None,
         twilio_voice_number=os.getenv("TWILIO_VOICE_NUMBER", "").strip() or None,
         twilio_whatsapp_number=(
             os.getenv("TWILIO_WHATSAPP_NUMBER", "whatsapp:+14155238886").strip()

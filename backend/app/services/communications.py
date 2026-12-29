@@ -69,6 +69,25 @@ def send_whatsapp_message(
     return _twilio_request("Messages.json", payload)
 
 
+def send_sms_message(to: str, body: str) -> str:
+    settings = get_settings()
+    _require_live_provider(settings.sms_provider, "sms")
+    if settings.sms_provider == "mock":
+        message_id = f"mock-{uuid.uuid4()}"
+        logger.info("Mock SMS to %s (%s)", mask_phone(to), message_id)
+        return message_id
+    if not settings.twilio_sms_number:
+        raise APIError(503, "SMS_PROVIDER_UNAVAILABLE", "The Twilio SMS sender is not configured.")
+    return _twilio_request(
+        "Messages.json",
+        {
+            "From": settings.twilio_sms_number,
+            "To": to,
+            "Body": body,
+        },
+    )
+
+
 def start_outbound_call(to: str, webhook_url: str, status_callback_url: str) -> str:
     settings = get_settings()
     _require_live_provider(settings.voice_provider, "voice")
