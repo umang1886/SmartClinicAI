@@ -122,7 +122,7 @@ Each phase has tasks, a prompt and a check. Do not move on until the check passe
 
 ### Phase 2: Authentication and roles
 - Register, OTP, patient login, password reset, staff login, `require_role`, route guards, layouts for five panels.
-- Use Supabase test phone numbers for OTP.
+- Registration and password-reset OTPs use Supabase Auth directly. Configure the Supabase Phone provider with Twilio credentials and its SMS template in Supabase Authentication settings; backend `SMS_PROVIDER` variables control only backend-generated visit OTPs. A number listed under “Test Phone Numbers and OTPs” uses its configured fixed code and will not receive a real SMS, so remove production/test-recipient numbers from that list. Implement and test registration resend plus Supabase `verifyOtp`; never hardcode or bypass OTP verification.
 - **Check:**
   - [ ] Register page has no role field
   - [ ] Sending `role=doctor` in the request still creates a patient

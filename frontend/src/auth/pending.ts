@@ -43,6 +43,10 @@ export function markRegistrationVerified() {
   sessionStorage.setItem(registrationVerifiedKey, 'true')
 }
 
+export function clearRegistrationVerified() {
+  sessionStorage.removeItem(registrationVerifiedKey)
+}
+
 export function isRegistrationVerified() {
   return sessionStorage.getItem(registrationVerifiedKey) === 'true'
 }

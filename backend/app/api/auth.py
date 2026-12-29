@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -31,6 +32,7 @@ from app.schemas.auth import (
 router = APIRouter(tags=["auth"])
 WRONG_STAFF_CREDENTIALS = "Incorrect email, password or role."
 INDIA_TIME = ZoneInfo("Asia/Kolkata")
+logger = logging.getLogger(__name__)
 
 
 def _auth_headers(anon_key: str) -> dict[str, str]:
@@ -83,6 +85,7 @@ def complete_registration(
     db: Session = Depends(get_db),
 ) -> RegistrationCompletionResponse:
     if not user.phone or not user.phone_confirmed_at:
+        logger.warning("Patient registration completion denied: Supabase phone is not confirmed.")
         raise APIError(403, "PHONE_UNVERIFIED", "Verify your mobile number before completing registration.")
 
     now = datetime.now(INDIA_TIME)
@@ -232,8 +235,10 @@ def complete_registration(
                 patient_code=patient_result["patient_code"],
             )
     except IntegrityError as error:
+        logger.warning("Patient registration completion failed due to a database integrity conflict.")
         raise APIError(409, "REGISTRATION_CONFLICT", "This mobile number is already linked to another account.") from error
 
+    logger.info("Patient registration completed after Supabase phone verification.")
     return RegistrationCompletionResponse(
         profile=_profile_response(profile),
         patient_code=profile.patient_code or "",
