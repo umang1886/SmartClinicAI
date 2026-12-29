@@ -129,7 +129,7 @@ def request_voice_booking_call(
         ),
         {
             "patient_id": profile.patient_id,
-            "session_data": json.dumps({"kind": "booking", "step": "doctor", "attempts": 0}),
+            "session_data": json.dumps({"kind": "booking", "step": "language", "attempts": 0}),
         },
     ).scalar_one()
     db.commit()
@@ -196,7 +196,7 @@ async def twilio_voice_webhook(
     signature: Annotated[str | None, Header(alias="X-Twilio-Signature")] = None,
 ) -> Response:
     parameters = await _twilio_form(request, signature)
-    speech = parameters.get("SpeechResult", "")
+    speech = parameters.get("SpeechResult") or parameters.get("Digits", "")
     action_url = public_webhook_url(f"webhooks/twilio/voice?session_id={session_id}")
     twiml = handle_booking_voice_turn(db, session_id, speech, action_url)
     return Response(content=twiml, media_type="application/xml")

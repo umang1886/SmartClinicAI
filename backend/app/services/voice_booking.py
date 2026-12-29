@@ -1,8 +1,8 @@
 import json
 import logging
 import xml.etree.ElementTree as ET
-from datetime import datetime
-from typing import Any
+from datetime import date, datetime
+from typing import Any, TypedDict
 from uuid import UUID
 
 from sqlalchemy import text
@@ -16,31 +16,215 @@ from app.services.communications import parse_voice_utterance, send_whatsapp_mes
 
 logger = logging.getLogger(__name__)
 
-def _say(message: str) -> str:
+
+class VoiceLanguage(TypedDict):
+    locale: str
+    voice: str
+
+
+VOICE_LANGUAGES: dict[str, VoiceLanguage] = {
+    "en": {"locale": "en-IN", "voice": "Google.en-IN-Chirp3-HD-Aoede"},
+    "hi": {"locale": "hi-IN", "voice": "Google.hi-IN-Chirp3-HD-Aoede"},
+    "gu": {"locale": "gu-IN", "voice": "Google.gu-IN-Chirp3-HD-Aoede"},
+}
+
+VOICE_PROMPTS: dict[str, dict[str, str]] = {
+    "en": {
+        "language_menu": (
+            "Welcome to SmartClinic appointment booking. "
+            "For English, press 1. For Hindi, press 2. For Gujarati, press 3."
+        ),
+        "language_retry": "Sorry, I didn't get that. For English, press 1. Hindi, press 2. Gujarati, press 3.",
+        "language_failed": "I couldn't hear your language choice. Please call again. Goodbye.",
+        "welcome": (
+            "Hi, this is SmartClinic calling. I'd be happy to help you book an appointment. "
+            "Which doctor or speciality would you prefer?"
+        ),
+        "doctor_missing": "Sorry, I couldn't find that doctor or speciality. Could you say the name again?",
+        "doctors_found": "I found {doctors}. Which doctor would you like to see?",
+        "doctor_selected": "Of course. I'll look for an appointment with Dr. {doctor}. What date works best for you?",
+        "future_date": "I didn't catch a future date. Which date would work best for you?",
+        "no_slots": "I don't see an available time on that date. Could we try another date?",
+        "slots_found": "I have these times: {choices}. Which one works for you? Please say option one, two, or three.",
+        "slot_choice": "Sorry, I didn't catch which time you wanted. Please say option one, two, or three.",
+        "confirm": (
+            "Just to confirm: Dr. {doctor}, {date} at {time}. "
+            "Shall I book that for you? Please say yes or no."
+        ),
+        "yes_no": "Please say yes to book this appointment, or no to cancel.",
+        "cancelled": "No problem, I haven't booked it. You can call again when you're ready. Goodbye.",
+        "booked": (
+            "You're all set! Your appointment with Dr. {doctor} on {date} at {time} is booked. "
+            "Thank you for calling SmartClinic. Goodbye."
+        ),
+        "slot_taken": "I'm sorry, that time was just taken. Let's try another date.",
+        "parser_error": (
+            "I'm sorry, I'm having trouble understanding that right now. "
+            "Please try again later or use the patient portal. Goodbye."
+        ),
+        "no_input": "I didn't hear a response. Please use the SmartClinic patient portal. Goodbye.",
+        "session_ended": "This booking session has ended. Please call again or use the patient portal. Goodbye.",
+        "consent_removed": "I no longer have permission to continue this call. Goodbye.",
+        "fallback": (
+            "I'm sorry, I'm having trouble understanding the details. "
+            "Please use the SmartClinic patient portal or call us again. Goodbye."
+        ),
+    },
+    "hi": {
+        "language_failed": "माफ़ कीजिए, आपकी भाषा का विकल्प समझ नहीं आया। कृपया दोबारा कॉल करें। नमस्ते।",
+        "welcome": (
+            "नमस्ते, यह स्मार्टक्लिनिक से कॉल है। "
+            "मैं आपकी अपॉइंटमेंट बुक करने में खुशी से मदद करूँगा। "
+            "आप किस डॉक्टर या विशेषज्ञता के लिए अपॉइंटमेंट चाहेंगे?"
+        ),
+        "doctor_missing": "माफ़ कीजिए, मुझे यह डॉक्टर या विशेषज्ञता नहीं मिली। कृपया नाम फिर से बताइए।",
+        "doctors_found": "मुझे ये डॉक्टर मिले: {doctors}। आप इनमें से किस डॉक्टर से मिलना चाहेंगे?",
+        "doctor_selected": "बहुत अच्छा। मैं डॉ. {doctor} के साथ अपॉइंटमेंट देखता हूँ। आप किस तारीख को आना चाहेंगे?",
+        "future_date": "माफ़ कीजिए, मैं तारीख ठीक से नहीं समझ पाया। आप किस भविष्य की तारीख को आना चाहेंगे?",
+        "no_slots": "उस तारीख को अभी कोई समय उपलब्ध नहीं है। क्या आप कोई दूसरी तारीख बताना चाहेंगे?",
+        "slots_found": (
+            "ये समय उपलब्ध हैं: {choices}। इनमें से कौन-सा समय आपके लिए ठीक रहेगा? "
+            "कृपया विकल्प 1, 2 या 3 बताइए।"
+        ),
+        "slot_choice": "माफ़ कीजिए, समय का विकल्प स्पष्ट नहीं हुआ। कृपया विकल्प 1, 2 या 3 बताइए।",
+        "confirm": (
+            "एक बार पुष्टि कर लूँ: डॉ. {doctor} के साथ {date} को {time} बजे। "
+            "क्या मैं यह अपॉइंटमेंट बुक कर दूँ? हाँ कहें या नहीं।"
+        ),
+        "yes_no": "बुक करने के लिए हाँ कहें, या रद्द करने के लिए नहीं कहें।",
+        "cancelled": "ठीक है, मैंने अपॉइंटमेंट बुक नहीं की है। जब आप तैयार हों, फिर से कॉल करें। नमस्ते।",
+        "booked": (
+            "आपकी अपॉइंटमेंट बुक हो गई है। डॉ. {doctor} के साथ {date} को {time} बजे आपकी मुलाकात है। "
+            "स्मार्टक्लिनिक में कॉल करने के लिए धन्यवाद। नमस्ते।"
+        ),
+        "slot_taken": "माफ़ कीजिए, वह समय अभी-अभी भर गया। आइए, कोई दूसरी तारीख देखते हैं।",
+        "parser_error": (
+            "माफ़ कीजिए, अभी आपकी बात समझने में समस्या हो रही है। "
+            "कृपया बाद में फिर कोशिश करें या पेशेंट पोर्टल का उपयोग करें। नमस्ते।"
+        ),
+        "no_input": "मुझे आपकी आवाज़ सुनाई नहीं दी। कृपया पेशेंट पोर्टल का उपयोग करें। नमस्ते।",
+        "session_ended": "यह बुकिंग कॉल समाप्त हो गई है। कृपया दोबारा कॉल करें या पेशेंट पोर्टल का उपयोग करें।",
+        "consent_removed": "इस कॉल को जारी रखने की आपकी अनुमति उपलब्ध नहीं है। नमस्ते।",
+        "fallback": (
+            "माफ़ कीजिए, जानकारी समझने में समस्या हो रही है। "
+            "कृपया पेशेंट पोर्टल का उपयोग करें या हमें फिर से कॉल करें। नमस्ते।"
+        ),
+    },
+    "gu": {
+        "language_failed": "માફ કરશો, તમારી ભાષાની પસંદગી સમજાઈ નહીં. કૃપા કરીને ફરીથી ફોન કરો. આવજો.",
+        "welcome": (
+            "નમસ્તે, આ સ્માર્ટક્લિનિક તરફથી ફોન છે. "
+            "તમારી એપોઇન્ટમેન્ટ બુક કરવામાં હું ખુશીથી મદદ કરીશ. "
+            "તમારે કયા ડૉક્ટર અથવા વિશેષતા માટે એપોઇન્ટમેન્ટ જોઈએ છે?"
+        ),
+        "doctor_missing": "માફ કરશો, આ ડૉક્ટર અથવા વિશેષતા મળી નથી. કૃપા કરીને નામ ફરીથી કહેશો?",
+        "doctors_found": "મને આ ડૉક્ટરો મળ્યા: {doctors}. તમે કોની સાથે એપોઇન્ટમેન્ટ લેવા માંગો છો?",
+        "doctor_selected": "બરાબર. હું ડૉ. {doctor} સાથેની એપોઇન્ટમેન્ટ તપાસું છું. તમે કઈ તારીખે આવવા માંગો છો?",
+        "future_date": "માફ કરશો, તારીખ બરાબર સમજાઈ નહીં. તમે કઈ આવનારી તારીખે આવવા માંગો છો?",
+        "no_slots": "આ તારીખે હાલમાં કોઈ સમય ઉપલબ્ધ નથી. શું તમે બીજી તારીખ પસંદ કરશો?",
+        "slots_found": (
+            "આ સમય ઉપલબ્ધ છે: {choices}. તમારા માટે કયો સમય અનુકૂળ છે? "
+            "કૃપા કરીને વિકલ્પ 1, 2 અથવા 3 કહો."
+        ),
+        "slot_choice": "માફ કરશો, સમયનો વિકલ્પ સમજાયો નહીં. કૃપા કરીને વિકલ્પ 1, 2 અથવા 3 કહો.",
+        "confirm": (
+            "એકવાર ખાતરી કરું: ડૉ. {doctor} સાથે {date}ના રોજ {time} વાગ્યે. "
+            "શું હું આ એપોઇન્ટમેન્ટ બુક કરું? હા અથવા ના કહો."
+        ),
+        "yes_no": "બુક કરવા માટે હા કહો, અથવા રદ કરવા માટે ના કહો.",
+        "cancelled": "બરાબર, મેં એપોઇન્ટમેન્ટ બુક કરી નથી. તૈયાર હો ત્યારે ફરીથી ફોન કરજો. આવજો.",
+        "booked": (
+            "તમારી એપોઇન્ટમેન્ટ બુક થઈ ગઈ છે. ડૉ. {doctor} સાથે {date}ના રોજ {time} વાગ્યે મળવાનું છે. "
+            "સ્માર્ટક્લિનિકમાં ફોન કરવા બદલ આભાર. આવજો."
+        ),
+        "slot_taken": "માફ કરશો, એ સમય હમણાં જ ભરાઈ ગયો. ચાલો, બીજી તારીખ તપાસીએ.",
+        "parser_error": (
+            "માફ કરશો, અત્યારે તમારી વાત સમજવામાં મુશ્કેલી થઈ રહી છે. "
+            "કૃપા કરીને પછીથી ફરી પ્રયાસ કરો અથવા પેશન્ટ પોર્ટલનો ઉપયોગ કરો. આવજો."
+        ),
+        "no_input": "તમારો જવાબ સંભળાયો નહીં. કૃપા કરીને પેશન્ટ પોર્ટલનો ઉપયોગ કરો. આવજો.",
+        "session_ended": "આ બુકિંગ કૉલ પૂરો થયો છે. કૃપા કરીને ફરીથી ફોન કરો અથવા પેશન્ટ પોર્ટલનો ઉપયોગ કરો.",
+        "consent_removed": "આ કૉલ ચાલુ રાખવાની તમારી મંજૂરી હવે ઉપલબ્ધ નથી. આવજો.",
+        "fallback": (
+            "માફ કરશો, વિગતો સમજવામાં મુશ્કેલી થઈ રહી છે. "
+            "કૃપા કરીને પેશન્ટ પોર્ટલનો ઉપયોગ કરો અથવા અમને ફરીથી ફોન કરો. આવજો."
+        ),
+    },
+}
+
+LANGUAGE_DIGITS = {"1": "en", "2": "hi", "3": "gu"}
+
+
+def _voice_language(language: str) -> VoiceLanguage:
+    return VOICE_LANGUAGES.get(language, VOICE_LANGUAGES["en"])
+
+
+def _prompt(language: str, key: str, **values: str) -> str:
+    prompts = VOICE_PROMPTS.get(language, VOICE_PROMPTS["en"])
+    template = prompts.get(key, VOICE_PROMPTS["en"][key])
+    return template.format(**values)
+
+
+def _localized_date(value: str, language: str) -> str:
+    selected_date = date.fromisoformat(value)
+    months = {
+        "en": ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"),
+        "hi": ("जनवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर"),
+        "gu": ("જાન્યુઆરી", "ફેબ્રુઆરી", "માર્ચ", "એપ્રિલ", "મે", "જૂન", "જુલાઈ", "ઑગસ્ટ", "સપ્ટેમ્બર", "ઑક્ટોબર", "નવેમ્બર", "ડિસેમ્બર"),
+    }
+    month_names = months.get(language, months["en"])
+    return f"{selected_date.day} {month_names[selected_date.month - 1]} {selected_date.year}"
+
+
+def _say(message: str, language: str = "en") -> str:
     response = ET.Element("Response")
-    ET.SubElement(response, "Say", {"language": "en-IN"}).text = message
+    voice = _voice_language(language)
+    ET.SubElement(response, "Say", {"language": voice["locale"], "voice": voice["voice"]}).text = message
     ET.SubElement(response, "Hangup")
     return ET.tostring(response, encoding="unicode")
 
 
-def _gather(message: str, action_url: str) -> str:
+def _gather(message: str, action_url: str, language: str = "en") -> str:
     response = ET.Element("Response")
+    voice = _voice_language(language)
     gather = ET.SubElement(
         response,
         "Gather",
         {
             "action": action_url,
             "input": "speech",
-            "language": "en-IN",
+            "language": voice["locale"],
             "method": "POST",
             "speechTimeout": "auto",
             "timeout": "5",
             "actionOnEmptyResult": "true",
         },
     )
-    ET.SubElement(gather, "Say", {"language": "en-IN"}).text = message
-    ET.SubElement(response, "Say", {"language": "en-IN"}).text = (
-        "I did not hear a response. Please use the SmartClinic patient portal. Goodbye."
+    ET.SubElement(gather, "Say", {"language": voice["locale"], "voice": voice["voice"]}).text = message
+    ET.SubElement(response, "Say", {"language": voice["locale"], "voice": voice["voice"]}).text = (
+        _prompt(language, "no_input")
+    )
+    ET.SubElement(response, "Hangup")
+    return ET.tostring(response, encoding="unicode")
+
+
+def _language_menu(action_url: str, message: str | None = None) -> str:
+    response = ET.Element("Response")
+    voice = _voice_language("en")
+    gather = ET.SubElement(
+        response,
+        "Gather",
+        {
+            "action": action_url,
+            "input": "dtmf",
+            "numDigits": "1",
+            "method": "POST",
+            "timeout": "7",
+            "actionOnEmptyResult": "true",
+        },
+    )
+    ET.SubElement(gather, "Say", {"language": voice["locale"], "voice": voice["voice"]}).text = (
+        message or _prompt("en", "language_menu")
     )
     return ET.tostring(response, encoding="unicode")
 
@@ -122,17 +306,18 @@ def _retry_or_end(
     state: dict[str, Any],
     action_url: str,
     message: str,
+    language: str = "en",
 ) -> str:
     attempts = int(state.get("attempts", 0)) + 1
     if attempts >= 2:
         _save_session(db, session_id, state, "fallback")
         _offer_portal_if_consented(db, patient_id)
         db.commit()
-        return _say("Sorry, I could not confirm the details. Please use the SmartClinic patient portal. Goodbye.")
+        return _say(_prompt(language, "fallback"), language)
     state["attempts"] = attempts
     _save_session(db, session_id, state)
     db.commit()
-    return _gather(message, action_url)
+    return _gather(message, action_url, language)
 
 
 def handle_booking_voice_turn(
@@ -154,45 +339,67 @@ def handle_booking_voice_turn(
         {"session_id": session_id},
     ).mappings().one_or_none()
     if row is None:
-        return _say("This booking session is no longer available. Please use the patient portal.")
+        return _say(_prompt("en", "session_ended"))
     patient_id = row["patient_id"]
     if patient_id is None:
         db.rollback()
-        return _say("This booking session is no longer available. Please use the patient portal.")
+        return _say(_prompt("en", "session_ended"))
+    state = _state_dict(row["session_data"])
+    language = state.get("language", "en")
+    if not isinstance(language, str) or language not in VOICE_LANGUAGES:
+        language = "en"
     if not row["consent_calls"]:
-        _save_session(db, session_id, _state_dict(row["session_data"]), "fallback")
+        _save_session(db, session_id, state, "fallback")
         db.commit()
-        return _say("Your permission for appointment calls is no longer active. Goodbye.")
+        return _say(_prompt(language, "consent_removed"), language)
     if row["status"] in {"completed", "fallback", "failed"}:
         db.commit()
-        return _say("This booking session has ended. Please use the patient portal.")
-    state = _state_dict(row["session_data"])
+        return _say(_prompt(language, "session_ended"), language)
     if state.get("kind") == "follow_up_reminder":
         db.commit()
         return _say("This is a reminder from SmartClinic about your upcoming follow-up visit. Goodbye.")
-    if not speech.strip() and not state.get("started"):
+    if state.get("kind") == "booking" and state.get("language") not in VOICE_LANGUAGES:
+        if not state.get("language_prompted"):
+            state["step"] = "language"
+            state["language_prompted"] = True
+            _save_session(db, session_id, state, "in_progress")
+            db.commit()
+            return _language_menu(action_url)
+        selected_language = LANGUAGE_DIGITS.get(speech.strip())
+        if selected_language is None:
+            attempts = int(state.get("attempts", 0)) + 1
+            if attempts >= 2:
+                _save_session(db, session_id, state, "fallback")
+                _offer_portal_if_consented(db, patient_id)
+                db.commit()
+                return _say(_prompt("en", "language_failed"))
+            state["attempts"] = attempts
+            _save_session(db, session_id, state)
+            db.commit()
+            return _language_menu(action_url, _prompt("en", "language_retry"))
+        language = selected_language
+        state["language"] = language
+        state["step"] = "doctor"
         state["started"] = True
+        state["attempts"] = 0
         _save_session(db, session_id, state, "in_progress")
         db.commit()
-        return _gather(
-            "Welcome to SmartClinic appointment booking. Which doctor or speciality would you like?",
-            action_url,
-        )
+        return _gather(_prompt(language, "welcome"), action_url, language)
     try:
-        intent = parse_voice_utterance(speech)
+        intent = parse_voice_utterance(speech, language)
     except APIError as error:
         logger.warning("Voice booking parser failed with code %s.", error.detail.get("code", "VOICE_ERROR"))
         db.rollback()
-        return _say("Automated booking is temporarily unavailable. Please use the patient portal. Goodbye.")
+        return _say(_prompt(language, "parser_error"), language)
 
     step = state.get("step", "doctor")
-    state["attempts"] = 0
     if step == "doctor":
         candidates = _find_doctors(db, intent.doctor_name, intent.speciality)
         if not candidates:
             return _retry_or_end(
                 db, session_id, patient_id, state, action_url,
-                "I could not find that doctor or speciality. Please say the doctor name or speciality.",
+                _prompt(language, "doctor_missing"),
+                language,
             )
         if len(candidates) > 1:
             state["step"] = "doctor_choice"
@@ -200,18 +407,22 @@ def handle_booking_voice_turn(
                 {"id": str(candidate["id"]), "name": candidate["full_name"], "speciality": candidate["speciality"]}
                 for candidate in candidates[:3]
             ]
-            prompt = "I found " + ", ".join(
-                f"Dr. {candidate['full_name']}" for candidate in candidates[:3]
-            ) + ". Please say the name of the doctor you want."
+            state["attempts"] = 0
+            doctors = ", ".join(f"Dr. {candidate['full_name']}" for candidate in candidates[:3])
             _save_session(db, session_id, state)
             db.commit()
-            return _gather(prompt, action_url)
+            return _gather(_prompt(language, "doctors_found", doctors=doctors), action_url, language)
         state["doctor_id"] = str(candidates[0]["id"])
         state["doctor_name"] = str(candidates[0]["full_name"])
         state["step"] = "date"
+        state["attempts"] = 0
         _save_session(db, session_id, state)
         db.commit()
-        return _gather(f"Booking with Dr. {state['doctor_name']}. What date would you prefer?", action_url)
+        return _gather(
+            _prompt(language, "doctor_selected", doctor=state["doctor_name"]),
+            action_url,
+            language,
+        )
 
     if step == "doctor_choice":
         name = (intent.doctor_name or "").casefold()
@@ -223,22 +434,29 @@ def handle_booking_voice_turn(
         if selected is None:
             return _retry_or_end(
                 db, session_id, patient_id, state, action_url,
-                "Please say one of the doctor names I listed.",
+                _prompt(language, "doctor_missing"),
+                language,
             )
         state["doctor_id"] = selected["id"]
         state["doctor_name"] = selected["name"]
         state.pop("doctor_choices", None)
         state["step"] = "date"
+        state["attempts"] = 0
         _save_session(db, session_id, state)
         db.commit()
-        return _gather(f"Booking with Dr. {state['doctor_name']}. What date would you prefer?", action_url)
+        return _gather(
+            _prompt(language, "doctor_selected", doctor=state["doctor_name"]),
+            action_url,
+            language,
+        )
 
     if step == "date":
         selected_date = intent.appointment_date
         if selected_date is None or selected_date < datetime.now(INDIA_TIME).date():
             return _retry_or_end(
                 db, session_id, patient_id, state, action_url,
-                "Please say a future date for your appointment.",
+                _prompt(language, "future_date"),
+                language,
             )
         doctor_id = UUID(state["doctor_id"])
         slots = available_slots(db, doctor_id, selected_date)
@@ -246,17 +464,23 @@ def handle_booking_voice_turn(
             state["attempts"] = 0
             _save_session(db, session_id, state)
             db.commit()
-            return _gather("There are no available times on that date. Please choose another date.", action_url)
+            return _gather(_prompt(language, "no_slots"), action_url, language)
         state["appointment_date"] = selected_date.isoformat()
         state["slots"] = [
             {"starts_at": slot["starts_at"].isoformat(), "label": slot["label"]}
             for slot in slots[:3]
         ]
         state["step"] = "slot"
+        state["attempts"] = 0
         _save_session(db, session_id, state)
         db.commit()
-        choices_text = "; ".join(f"option {index + 1}, {slot['label']}" for index, slot in enumerate(state["slots"]))
-        return _gather(f"Available times are {choices_text}. Please choose option 1, 2, or 3.", action_url)
+        number_words = {"en": ("one", "two", "three"), "hi": ("एक", "दो", "तीन"), "gu": ("એક", "બે", "ત્રણ")}
+        option_word = {"en": "option", "hi": "विकल्प", "gu": "વિકલ્પ"}[language]
+        choices_text = "; ".join(
+            f"{option_word} {number_words[language][index]}, {slot['label']}"
+            for index, slot in enumerate(state["slots"])
+        )
+        return _gather(_prompt(language, "slots_found", choices=choices_text), action_url, language)
 
     if step == "slot":
         slots = state.get("slots", [])
@@ -264,28 +488,37 @@ def handle_booking_voice_turn(
         if choice is None or choice > len(slots):
             return _retry_or_end(
                 db, session_id, patient_id, state, action_url,
-                "Please choose one of the available options by saying its number.",
+                _prompt(language, "slot_choice"),
+                language,
             )
         selected_slot = slots[choice - 1]
         state["selected_slot"] = selected_slot
         state["step"] = "confirm"
+        state["attempts"] = 0
         _save_session(db, session_id, state)
         db.commit()
         return _gather(
-            f"You chose {selected_slot['label']} on {state['appointment_date']}. "
-            "Should I book this appointment? Please say yes or no.",
+            _prompt(
+                language,
+                "confirm",
+                doctor=state["doctor_name"],
+                date=_localized_date(state["appointment_date"], language),
+                time=selected_slot["label"],
+            ),
             action_url,
+            language,
         )
 
     if step == "confirm":
         if intent.confirmation == "no":
             _save_session(db, session_id, state, "completed")
             db.commit()
-            return _say("No appointment was booked. Goodbye.")
+            return _say(_prompt(language, "cancelled"), language)
         if intent.confirmation != "yes":
             return _retry_or_end(
                 db, session_id, patient_id, state, action_url,
-                "Please clearly say yes to book this appointment, or no to cancel.",
+                _prompt(language, "yes_no"),
+                language,
             )
         selected_slot = state["selected_slot"]
         try:
@@ -317,7 +550,7 @@ def handle_booking_voice_turn(
             state.pop("selected_slot", None)
             _save_session(db, session_id, state, "in_progress")
             db.commit()
-            return _gather("That time is full or no longer available. Please choose another date.", action_url)
+            return _gather(_prompt(language, "slot_taken"), action_url, language)
         except IntegrityError as error:
             db.rollback()
             if appointment_conflict(error):
@@ -326,18 +559,24 @@ def handle_booking_voice_turn(
                 state.pop("selected_slot", None)
                 _save_session(db, session_id, state, "in_progress")
                 db.commit()
-                return _gather("That time is full now. Please choose another date.", action_url)
+                return _gather(_prompt(language, "slot_taken"), action_url, language)
             raise
         state["appointment_id"] = str(appointment_id)
         _save_session(db, session_id, state, "completed")
         db.commit()
         return _say(
-            f"Your appointment with Dr. {state['doctor_name']} on "
-            f"{state['appointment_date']} at {selected_slot['label']} is booked. Goodbye."
+            _prompt(
+                language,
+                "booked",
+                doctor=state["doctor_name"],
+                date=_localized_date(state["appointment_date"], language),
+                time=selected_slot["label"],
+            ),
+            language,
         )
 
     db.rollback()
-    return _say("This booking session cannot continue. Please use the patient portal.")
+    return _say(_prompt(language, "fallback"), language)
 
 
 def _state_dict(value: object) -> dict[str, Any]:

@@ -199,7 +199,7 @@ Instruct the model never to diagnose or suggest medicines, and to treat document
 - Twilio speech gathering provides speech-to-text; Twilio voice reads replies.
 - The patient must have opted into appointment calls. Speech is sent to Mistral for parsing and is not stored by SmartClinic. Two failed attempts at a step end politely; a portal link is sent on WhatsApp only with separate WhatsApp consent.
 - Book only after an explicit yes. Verify Twilio webhook signatures. Provider mock mode is development/test only.
-- Start with English. Hindi or Gujarati can be added after testing speech quality.
+- At call start, callers choose English, Hindi, or Gujarati by keypad. Twilio speech recognition and natural-sounding speech use the selected locale; Mistral translates explicit doctor and speciality details into directory-matchable values and returns only structured booking fields. Test recognition and synthesized speech in all three languages before production use.
 
 ### 7.3 Reminders
 A job is created for one day before `follow_up_date` and sent between 9 AM and 8 PM IST. If the patient has call consent, use an automated call; on no answer, retry once after 30 minutes, then use WhatsApp only if separately consented. If call consent is absent, use WhatsApp only when allowed. Jobs live in the `jobs` table and are run by `POST /api/v1/internal/jobs/run` with `X-Jobs-Secret` from an external cron. Idempotency keys and row locking prevent duplicate job creation and concurrent dispatch. If a provider request times out after accepting a message, reconcile its delivery status with the provider before manually retrying.

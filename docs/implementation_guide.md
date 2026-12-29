@@ -167,10 +167,11 @@ Each phase has tasks, a prompt and a check. Do not move on until the check passe
 ### Phase 10: WhatsApp, voice booking and reminders
 - Apply `20261228120000_voice_booking_state.sql`; it adds session state for voice calls and idempotency keys for notification delivery.
 - Patient profile communication consents can be changed at any time. Automated calls require call consent; WhatsApp reminders and updates require WhatsApp consent. Call speech is sent to Mistral for parsing and is not stored by SmartClinic.
+- Booking calls begin with a keypad language choice: English, Hindi, or Gujarati. The selected Twilio speech-recognition and text-to-speech locale is retained for the session; Mistral parses the selected language into structured booking fields and never books without explicit confirmation.
 - Development uses `WHATSAPP_PROVIDER=mock` and `VOICE_PROVIDER=mock`. For Twilio, set `WHATSAPP_PROVIDER=twilio`, `VOICE_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VOICE_NUMBER`, and `TWILIO_WHATSAPP_NUMBER`. Set `MISTRAL_API_KEY` and `MISTRAL_MODEL` for live voice booking.
 - For real Twilio callbacks, set `PUBLIC_API_URL` to the public API origin (use an HTTPS tunnel in development) and configure a strong `JOBS_SECRET`. Callbacks are signature-verified. Use the Twilio WhatsApp sandbox for development; production-initiated WhatsApp messages need approved templates.
 - `POST /api/v1/internal/jobs/run` with the `X-Jobs-Secret` header processes due jobs. Configure an external cron. Follow-up reminders are scheduled for 9 AM IST the day before; unanswered calls retry once after 30 minutes and then use WhatsApp only with consent.
-- **Check:** consent is enforced; a voice booking is created only after an explicit "yes"; two unclear attempts end politely; reminder jobs are idempotent and do not send twice.
+- **Check:** consent is enforced; each language selection produces the matching Twilio locale; a voice booking is created only after an explicit "yes"; two unclear attempts end politely; reminder jobs are idempotent and do not send twice.
 
 ### Phase 11: Quality and deployment
 - Empty, loading and error states; mobile check of patient pages; keyboard check; security checklist (SOLUTION 9); full end-to-end test.

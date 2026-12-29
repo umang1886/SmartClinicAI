@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
+from xml.etree import ElementTree as ET
 
 from sqlalchemy import text
 
@@ -231,6 +232,42 @@ class CommunicationTests(unittest.TestCase):
         ))
         self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
 
+    def test_parser_includes_selected_language_and_directory_normalization_rules(self) -> None:
+        response = SimpleNamespace(
+            is_error=False,
+            json=lambda: {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "doctor_name": "Arjun",
+                                    "speciality": "General Medicine",
+                                    "appointment_date": None,
+                                    "slot_choice": None,
+                                    "confirmation": "unclear",
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+        with (
+            patch.object(
+                communications,
+                "get_settings",
+                return_value=SimpleNamespace(mistral_api_key="not-printed", mistral_model="test-model"),
+            ),
+            patch.object(communications.httpx, "post", return_value=response) as post,
+        ):
+            result = communications.parse_voice_utterance("डॉ. अर्जुन के लिए अपॉइंटमेंट चाहिए", "hi")
+
+        prompt = post.call_args.kwargs["json"]["messages"][1]["content"]
+        self.assertIn("speaking Hindi", prompt)
+        self.assertIn("transliterated into Latin script", prompt)
+        self.assertEqual(result.doctor_name, "Arjun")
+
     def test_parser_rejects_unexpected_model_fields(self) -> None:
         response = SimpleNamespace(
             is_error=False,
@@ -332,7 +369,7 @@ class CommunicationTests(unittest.TestCase):
         assert isinstance(parameters, dict)
         self.assertEqual(
             json.loads(parameters["session_data"]),
-            {"kind": "booking", "step": "doctor", "attempts": 0},
+            {"kind": "booking", "step": "language", "attempts": 0},
         )
         self.assertEqual(result.status, "requested")
 
@@ -360,10 +397,99 @@ class CommunicationTests(unittest.TestCase):
         self.assertIn("patient.communication_consent.updated", db.statements[1])
         self.assertEqual(db.commits, 1)
 
+    def test_voice_booking_starts_with_language_menu(self) -> None:
+        session_id = uuid4()
+        state = {"kind": "booking", "step": "language", "attempts": 0}
+        db = RecordingSession(
+            first_row={
+                "patient_id": uuid4(),
+                "status": "requested",
+                "session_data": state,
+                "consent_calls": True,
+            }
+        )
+
+        twiml = voice_booking.handle_booking_voice_turn(
+            db, session_id, "", "https://clinic.example/voice"
+        )  # type: ignore[arg-type]
+
+        gather = ET.fromstring(twiml).find("Gather")
+        self.assertIsNotNone(gather)
+        assert gather is not None
+        self.assertEqual(gather.get("input"), "dtmf")
+        self.assertEqual(gather.get("numDigits"), "1")
+        self.assertIn("For English, press 1. For Hindi, press 2. For Gujarati, press 3.", gather.findtext("Say", ""))
+
+    def test_voice_booking_digit_selects_localized_speech_and_voice(self) -> None:
+        choices = (
+            ("1", "en", "en-IN", "Google.en-IN-Chirp3-HD-Aoede"),
+            ("2", "hi", "hi-IN", "Google.hi-IN-Chirp3-HD-Aoede"),
+            ("3", "gu", "gu-IN", "Google.gu-IN-Chirp3-HD-Aoede"),
+        )
+        for digit, language, locale, voice in choices:
+            with self.subTest(language=language):
+                session_id = uuid4()
+                state = {
+                    "kind": "booking",
+                    "step": "language",
+                    "attempts": 0,
+                    "language_prompted": True,
+                }
+                db = RecordingSession(
+                    first_row={
+                        "patient_id": uuid4(),
+                        "status": "in_progress",
+                        "session_data": state,
+                        "consent_calls": True,
+                    }
+                )
+
+                twiml = voice_booking.handle_booking_voice_turn(
+                    db, session_id, digit, "https://clinic.example/voice"
+                )  # type: ignore[arg-type]
+
+                gather = ET.fromstring(twiml).find("Gather")
+                self.assertIsNotNone(gather)
+                assert gather is not None
+                self.assertEqual(gather.get("language"), locale)
+                say = gather.find("Say")
+                self.assertIsNotNone(say)
+                assert say is not None
+                self.assertEqual(say.get("voice"), voice)
+                saved_state = json.loads(db.parameters[1]["session_data"])  # type: ignore[index]
+                self.assertEqual(saved_state["language"], language)
+                self.assertEqual(saved_state["step"], "doctor")
+
+    def test_second_unclear_voice_turn_ends_in_selected_language(self) -> None:
+        session_id = uuid4()
+        state = {"kind": "booking", "language": "hi", "step": "doctor", "attempts": 1}
+        db = RecordingSession(
+            first_row={
+                "patient_id": uuid4(),
+                "status": "in_progress",
+                "session_data": state,
+                "consent_calls": True,
+            }
+        )
+        with (
+            patch.object(voice_booking, "parse_voice_utterance", return_value=VoiceUtteranceIntent()),
+            patch.object(voice_booking, "_find_doctors", return_value=[]),
+        ):
+            twiml = voice_booking.handle_booking_voice_turn(
+                db, session_id, "unclear", "https://clinic.example/voice"
+            )  # type: ignore[arg-type]
+
+        response = ET.fromstring(twiml)
+        self.assertIn("माफ़ कीजिए, जानकारी समझने में समस्या", response.findtext("Say", ""))
+        saved_session = db.parameters[1]
+        assert isinstance(saved_session, dict)
+        self.assertEqual(saved_session["status"], "fallback")
+
     def test_voice_booking_does_not_create_appointment_without_explicit_yes(self) -> None:
         session_id = uuid4()
         state = {
             "kind": "booking",
+            "language": "en",
             "step": "confirm",
             "attempts": 0,
             "doctor_id": str(uuid4()),
@@ -396,6 +522,7 @@ class CommunicationTests(unittest.TestCase):
         session_id = uuid4()
         state = {
             "kind": "booking",
+            "language": "en",
             "step": "confirm",
             "attempts": 0,
             "doctor_id": str(uuid4()),
