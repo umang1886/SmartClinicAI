@@ -11,6 +11,19 @@ export type RegistrationDraft = {
 
 const registrationKey = 'smartclinic.registration'
 const resetPhoneKey = 'smartclinic.password-reset.phone'
+let pendingRegistrationPassword: string | null = null
+
+export function setPendingRegistrationPassword(password: string) {
+  pendingRegistrationPassword = password
+}
+
+export function readPendingRegistrationPassword() {
+  return pendingRegistrationPassword
+}
+
+export function clearPendingRegistrationPassword() {
+  pendingRegistrationPassword = null
+}
 
 export function saveRegistrationDraft(draft: RegistrationDraft) {
   sessionStorage.setItem(registrationKey, JSON.stringify(draft))

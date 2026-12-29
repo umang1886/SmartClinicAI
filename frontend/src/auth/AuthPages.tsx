@@ -4,12 +4,15 @@ import { Link, Navigate, useNavigate } from 'react-router-dom'
 import type { UserRole } from './AuthContext'
 import { useAuth } from './AuthContext'
 import {
+  clearPendingRegistrationPassword,
   clearRegistrationDraft,
   clearResetPhone,
+  readPendingRegistrationPassword,
   readRegistrationDraft,
   readResetPhone,
   saveRegistrationDraft,
   saveResetPhone,
+  setPendingRegistrationPassword,
   type RegistrationDraft,
 } from './pending'
 import { apiRequest } from '../lib/api'
@@ -192,12 +195,21 @@ export function RegisterPage() {
       consent_calls: form.get('consent_calls') === 'on',
       consent_whatsapp: form.get('consent_whatsapp') === 'on',
     }
+    const password = String(form.get('password') ?? '')
+    const confirmPassword = String(form.get('confirm_password') ?? '')
+    if (password !== confirmPassword) {
+      setError('The passwords do not match.')
+      setBusy(false)
+      return
+    }
+
     try {
       await apiRequest('/auth/patient/register/start', {
         method: 'POST',
         body: { phone: draft.phone },
       })
       saveRegistrationDraft(draft)
+      setPendingRegistrationPassword(password)
       navigate('/verify-otp')
     } catch (submitError) {
       logAuthFailure('phone_signup', submitError)
@@ -215,6 +227,8 @@ export function RegisterPage() {
         <Input autoComplete="tel" label="Mobile number" name="phone" placeholder="+91 98765 43210" required />
         <Input autoComplete="email" label="Email" name="email" type="email" required />
         <Input label="Date of birth" name="dob" type="date" required />
+        <Input autoComplete="new-password" label="Create password" minLength={8} name="password" type="password" required />
+        <Input autoComplete="new-password" label="Confirm password" minLength={8} name="confirm_password" type="password" required />
         <Select
           label="Gender"
           name="gender"
@@ -244,11 +258,12 @@ export function RegisterPage() {
 
 export function RegistrationOtpPage() {
   const draft = readRegistrationDraft()
-  if (!draft) return <Navigate replace to="/register" />
-  return <RegistrationOtpForm draft={draft} />
+  const password = readPendingRegistrationPassword()
+  if (!draft || !password) return <Navigate replace to="/register" />
+  return <RegistrationOtpForm draft={draft} password={password} />
 }
 
-function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
+function RegistrationOtpForm({ draft, password }: { draft: RegistrationDraft; password: string }) {
   const navigate = useNavigate()
   const { refreshProfile } = useAuth()
   const [busy, setBusy] = useState(false)
@@ -281,12 +296,6 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
     setNotice('')
     try {
       const form = new FormData(event.currentTarget)
-      const password = String(form.get('password') ?? '')
-      const confirmPassword = String(form.get('confirm_password') ?? '')
-      if (password !== confirmPassword) {
-        setError('The passwords do not match.')
-        return
-      }
       const session = await apiRequest<AuthSession>('/auth/patient/register/verify', {
         method: 'POST',
         body: {
@@ -305,6 +314,7 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
       saveAuthSession(session)
       setPatientCode(session.profile.patient_code ?? '')
       clearRegistrationDraft()
+      clearPendingRegistrationPassword()
       const profile = await refreshProfile()
       if (profile?.role === 'patient') {
         navigate('/patient', { replace: true })
@@ -321,12 +331,10 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
 
   return (
     <AuthFrame eyebrow="MOBILE VERIFICATION" title="Check your phone">
-      <p className="auth-description">Enter the code sent to {draft.phone}, then set your patient-account password.</p>
+      <p className="auth-description">Enter the code sent to {draft.phone} to verify your mobile number and create your patient account.</p>
       {patientCode ? <FormSuccess>Your Patient ID is {patientCode}.</FormSuccess> : null}
       <form className="auth-form" onSubmit={submit}>
         <Input autoComplete="one-time-code" inputMode="numeric" label="Verification code" maxLength={10} minLength={4} name="token" pattern="[0-9]{4,10}" required />
-        <Input autoComplete="new-password" label="Password" minLength={8} name="password" type="password" required />
-        <Input autoComplete="new-password" label="Confirm password" minLength={8} name="confirm_password" type="password" required />
         {notice ? <FormSuccess>{notice}</FormSuccess> : null}
         {error ? <FormError>{error}</FormError> : null}
         <Button disabled={busy} type="submit">{busy ? 'Verifying…' : 'Verify and create account'}</Button>
@@ -334,7 +342,17 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
       <Button disabled={busy} onClick={() => void resendCode()} type="button" variant="secondary">
         {busy ? 'Requesting…' : 'Resend code'}
       </Button>
-      <button className="auth-back" onClick={() => navigate('/register')} type="button"><ArrowLeft size={15} /> Edit registration details</button>
+      <button
+        className="auth-back"
+        onClick={() => {
+          clearPendingRegistrationPassword()
+          clearRegistrationDraft()
+          navigate('/register')
+        }}
+        type="button"
+      >
+        <ArrowLeft size={15} /> Edit registration details
+      </button>
     </AuthFrame>
   )
 }
