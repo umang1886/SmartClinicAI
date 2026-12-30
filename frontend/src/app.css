@@ -632,11 +632,19 @@ h1, h2, h3, p { margin: 0; }
 .patient-report-card__details strong { font-size: 12px; font-weight: 600; }
 .patient-report-card__details p { color: #59656f; font-size: 11px; line-height: 1.5; }
 .patient-report-card__actions { display: flex; flex-wrap: wrap; gap: 7px; }
-.patient-report-explanation { flex: 0 0 100%; margin: 4px 0 0 46px; padding: 12px; border-radius: 5px; background: #f7fafb; }
-.patient-report-explanation ul { display: grid; gap: 8px; margin: 10px 0; padding-left: 18px; font-size: 11px; }
-.patient-report-explanation li small { display: block; margin-top: 3px; color: var(--muted); }
-.patient-report-explanation__cache { font-size: 10px !important; }
-.patient-report-explanation__disclaimer { font-weight: 600; }
+.patient-report-explanation { min-width: 0; margin: 5px 0 0; padding: 18px; border: 1px solid #dfe7ea; border-left: 3px solid #4b8190; border-radius: 9px; background: #f7fafb; }
+.patient-report-explanation__header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.patient-report-explanation h3 { color: #24343d; font-size: 15px; font-weight: 650; }
+.patient-report-explanation__cache { display: inline-flex; align-items: center; min-height: 23px; padding: 0 9px; border: 1px solid #d9e7dd; border-radius: 999px; background: #f0f7f2; color: #326448; font-size: 11px; font-weight: 600; }
+.patient-report-explanation ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin: 0 0 15px; padding: 0; list-style: none; }
+.patient-report-explanation li { min-width: 0; padding: 12px 13px; border: 1px solid #e3e9eb; border-radius: 8px; background: #fff; color: #3e4d56; font-size: 12px; line-height: 1.55; }
+.patient-report-explanation li strong { color: #263740; font-weight: 650; }
+.patient-report-explanation li small { display: block; margin-top: 5px; color: #687781; font-size: 11px; line-height: 1.45; }
+.patient-report-explanation__overview { display: grid; gap: 7px; }
+.patient-report-explanation__overview h4 { color: #344750; font-size: 12px; font-weight: 650; }
+.patient-report-explanation__overview p { color: #52616a; font-size: 13px; line-height: 1.65; }
+.patient-report-explanation__overview p:first-of-type { color: #34444d; }
+.patient-report-explanation__disclaimer { margin-top: 13px !important; padding: 11px 12px; border: 1px solid #e1e8ea; border-radius: 7px; background: #fff; color: #55656e !important; font-size: 11px !important; font-weight: 500; line-height: 1.55 !important; }
 .report-flag { font-weight: 700; }
 .report-flag--low, .report-flag--high { color: #8a4b11; }
 .report-flag--normal { color: #277146; }
@@ -1192,6 +1200,51 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   background: #edf3f4;
 }
 
+.patient-report-card {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 19px 20px;
+}
+
+.patient-report-card__details {
+  align-self: center;
+  gap: 6px;
+}
+
+.patient-report-card__details strong {
+  color: #263740;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.patient-report-card__details span {
+  font-size: 12px;
+}
+
+.patient-report-card__details p {
+  margin-top: 2px;
+  color: #56656e;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.patient-report-card__actions {
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.patient-report-explanation {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+.patient-report-explanation ul {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+}
+
 .patient-id {
   padding: 9px 12px;
   border: 1px solid #dfe6e9;
@@ -1428,6 +1481,28 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
   .patient-home-panel, .patient-detail-panel {
     padding: 18px;
+  }
+}
+
+@media (max-width: 600px) {
+  .patient-report-card {
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 10px;
+    padding: 16px;
+  }
+
+  .patient-report-card__actions {
+    grid-column: 2;
+    justify-content: flex-start;
+    margin: 2px 0 0;
+  }
+
+  .patient-report-explanation {
+    padding: 15px;
+  }
+
+  .patient-report-explanation ul {
+    grid-template-columns: 1fr;
   }
 }
 

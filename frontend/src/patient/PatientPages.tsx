@@ -733,8 +733,10 @@ export function PatientReportsPage() {
               </div>
               {explanations[report.id] ? (
                 <section className="patient-report-explanation" aria-label="AI report explanation">
-                  <h3>Report explanation</h3>
-                  {explanations[report.id].cached ? <p className="patient-report-explanation__cache">Saved explanation</p> : null}
+                  <div className="patient-report-explanation__header">
+                    <h3>Report explanation</h3>
+                    {explanations[report.id].cached ? <span className="patient-report-explanation__cache">Saved explanation</span> : null}
+                  </div>
                   {explanations[report.id].tests.length ? (
                     <ul>
                       {explanations[report.id].tests.map((test, index) => (
@@ -750,8 +752,11 @@ export function PatientReportsPage() {
                       ))}
                     </ul>
                   ) : null}
-                  <p>{explanations[report.id].summary}</p>
-                  <p>{explanations[report.id].explanation}</p>
+                  <div className="patient-report-explanation__overview">
+                    <h4>Summary</h4>
+                    <p>{explanations[report.id].summary}</p>
+                    <p>{explanations[report.id].explanation}</p>
+                  </div>
                   <p className="patient-report-explanation__disclaimer">{explanations[report.id].disclaimer}</p>
                 </section>
               ) : null}
