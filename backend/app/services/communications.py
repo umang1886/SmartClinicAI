@@ -167,6 +167,11 @@ def verify_twilio_signature(url: str, parameters: Mapping[str, str], signature: 
 def parse_voice_utterance(utterance: str, language: str = "en") -> VoiceUtteranceIntent:
     settings = get_settings()
     if not settings.mistral_api_key or not settings.mistral_model:
+        logger.error(
+            "Mistral voice parser is not configured: api_key_present=%s model_present=%s",
+            bool(settings.mistral_api_key),
+            bool(settings.mistral_model),
+        )
         raise APIError(503, "VOICE_PARSER_UNAVAILABLE", "Mistral is not configured for voice booking.")
     if not utterance.strip():
         return VoiceUtteranceIntent()
@@ -206,8 +211,10 @@ def parse_voice_utterance(utterance: str, language: str = "en") -> VoiceUtteranc
             timeout=httpx.Timeout(30, connect=10),
         )
     except httpx.RequestError as error:
+        logger.warning("Mistral voice parser request failed: error_type=%s", type(error).__name__)
         raise APIError(503, "VOICE_PARSER_UNAVAILABLE", "Mistral could not be reached. You can try again later.") from error
     if response.is_error:
+        logger.warning("Mistral voice parser rejected request: HTTP %s", response.status_code)
         raise APIError(503, "VOICE_PARSER_UNAVAILABLE", "Mistral could not parse that response. You can try again.")
     try:
         content = response.json()["choices"][0]["message"]["content"]

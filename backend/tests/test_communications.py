@@ -372,6 +372,25 @@ class CommunicationTests(unittest.TestCase):
         ))
         self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
 
+    def test_mistral_http_failure_logs_status_without_response_body(self) -> None:
+        response = SimpleNamespace(is_error=True, status_code=401)
+        with (
+            patch.object(
+                communications,
+                "get_settings",
+                return_value=SimpleNamespace(mistral_api_key="not-printed", mistral_model="test-model"),
+            ),
+            patch.object(communications.httpx, "post", return_value=response),
+            self.assertLogs("app.services.communications", level="WARNING") as logs,
+            self.assertRaises(APIError) as error,
+        ):
+            communications.parse_voice_utterance("test phrase")
+
+        self.assertEqual(error.exception.detail["code"], "VOICE_PARSER_UNAVAILABLE")
+        self.assertIn("HTTP 401", logs.output[0])
+        self.assertNotIn("not-printed", logs.output[0])
+        self.assertNotIn("test phrase", logs.output[0])
+
     def test_parser_includes_selected_language_and_directory_normalization_rules(self) -> None:
         response = SimpleNamespace(
             is_error=False,
