@@ -724,9 +724,53 @@ class CommunicationTests(unittest.TestCase):
         gather = ET.fromstring(twiml).find("Gather")
         self.assertIsNotNone(gather)
         assert gather is not None
-        self.assertEqual(gather.get("input"), "dtmf")
+        self.assertEqual(gather.get("input"), "dtmf speech")
         self.assertEqual(gather.get("numDigits"), "1")
-        self.assertIn("For English, press 1. For Hindi, press 2. For Gujarati, press 3.", gather.findtext("Say", ""))
+        self.assertEqual(gather.get("language"), "en-IN")
+        self.assertEqual(gather.get("speechModel"), "experimental_utterances")
+        self.assertEqual(gather.get("speechTimeout"), "3")
+        self.assertIn("or say English", gather.findtext("Say", ""))
+        self.assertIn("or say Hindi", gather.findtext("Say", ""))
+        self.assertIn("or say Gujarati", gather.findtext("Say", ""))
+
+    def test_voice_booking_accepts_spoken_language_choices(self) -> None:
+        choices = (
+            ("English please", "en"),
+            ("I would like Hindi", "hi"),
+            ("ગુજરાતી", "gu"),
+        )
+        for speech, language in choices:
+            with self.subTest(language=language):
+                session_id = uuid4()
+                state = {
+                    "kind": "booking",
+                    "step": "language",
+                    "attempts": 0,
+                    "language_prompted": True,
+                }
+                db = RecordingSession(
+                    first_row={
+                        "patient_id": uuid4(),
+                        "status": "in_progress",
+                        "session_data": state,
+                        "consent_calls": True,
+                    }
+                )
+
+                twiml = voice_booking.handle_booking_voice_turn(
+                    db, session_id, speech, "https://clinic.example/voice"
+                )  # type: ignore[arg-type]
+
+                gather = ET.fromstring(twiml).find("Gather")
+                self.assertIsNotNone(gather)
+                assert gather is not None
+                self.assertEqual(
+                    gather.get("language"),
+                    voice_booking.VOICE_LANGUAGES[language]["locale"],
+                )
+                saved_state = json.loads(db.parameters[1]["session_data"])  # type: ignore[index]
+                self.assertEqual(saved_state["language"], language)
+                self.assertEqual(saved_state["step"], "doctor")
 
     def test_voice_booking_digit_selects_localized_speech_and_voice(self) -> None:
         choices = (

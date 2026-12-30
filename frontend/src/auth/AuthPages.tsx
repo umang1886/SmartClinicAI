@@ -412,7 +412,11 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
       }
     } catch (submitError) {
       logAuthFailure(phase, submitError)
-      if (submitError instanceof ApiError && submitError.code === 'PHONE_UNVERIFIED') {
+      if (phase === 'complete_patient_registration' && submitError instanceof TypeError) {
+        setError('Supabase verified the OTP, but the clinic API could not be reached. Check Vercel VITE_API_URL and Railway CORS FRONTEND_URL. Your verified session is retained; after fixing CORS, click Complete registration without entering the OTP again.')
+      } else if (phase === 'verify_signup_otp' && submitError instanceof TypeError) {
+        setError('Could not reach Supabase Auth to verify the code. Check VITE_SUPABASE_URL and your connection, then try again.')
+      } else if (submitError instanceof ApiError && submitError.code === 'PHONE_UNVERIFIED') {
         setError('Supabase accepted the OTP, but the backend does not see a confirmed phone. Keep this session and check that frontend and backend use the same Supabase project.')
       } else if (submitError instanceof ApiError && submitError.status === 401) {
         if (submitError.code === 'MISSING_BEARER_TOKEN') {

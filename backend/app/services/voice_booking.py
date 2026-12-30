@@ -44,9 +44,13 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
     "en": {
         "language_menu": (
             "Welcome to SmartClinic appointment booking. "
-            "For English, press 1. For Hindi, press 2. For Gujarati, press 3."
+            "For English, press 1 or say English. "
+            "For Hindi, press 2 or say Hindi. For Gujarati, press 3 or say Gujarati."
         ),
-        "language_retry": "Sorry, I didn't get that. For English, press 1. Hindi, press 2. Gujarati, press 3.",
+        "language_retry": (
+            "Sorry, I didn't get that. For English, press 1 or say English. "
+            "For Hindi, press 2 or say Hindi. For Gujarati, press 3 or say Gujarati."
+        ),
         "language_failed": "I couldn't hear your language choice. Please call again. Goodbye.",
         "no_input_retry": "I didn't hear that. Please say it again, a little louder and closer to the phone.",
         "welcome": (
@@ -171,6 +175,11 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
 }
 
 LANGUAGE_DIGITS = {"1": "en", "2": "hi", "3": "gu"}
+LANGUAGE_SPEECH = {
+    "en": ("english", "अंग्रेज़ी", "अंग्रेजी"),
+    "hi": ("hindi", "हिंदी", "हिन्दी"),
+    "gu": ("gujarati", "gujrati", "ગુજરાતી"),
+}
 
 
 def _voice_language(language: str) -> VoiceLanguage:
@@ -254,9 +263,13 @@ def _language_menu(action_url: str, message: str | None = None) -> str:
         "Gather",
         {
             "action": action_url,
-            "input": "dtmf",
+            "input": "dtmf speech",
+            "language": voice["locale"],
+            "speechModel": "experimental_utterances",
+            "hints": "English,Hindi,Gujarati,अंग्रेज़ी,हिंदी,ગુજરાતી",
             "numDigits": "1",
             "method": "POST",
+            "speechTimeout": "3",
             "timeout": "7",
             "actionOnEmptyResult": "true",
         },
@@ -265,6 +278,18 @@ def _language_menu(action_url: str, message: str | None = None) -> str:
         message or _prompt("en", "language_menu")
     )
     return ET.tostring(response, encoding="unicode")
+
+
+def _selected_language(value: str) -> str | None:
+    normalized = " ".join(value.casefold().split())
+    selected = LANGUAGE_DIGITS.get(normalized)
+    if selected is not None:
+        return selected
+    for language, names in LANGUAGE_SPEECH.items():
+        for name in names:
+            if name in normalized:
+                return language
+    return None
 
 
 def _save_session(db: Session, session_id: UUID, state: dict[str, Any], status: str | None = None) -> None:
@@ -446,7 +471,7 @@ def handle_booking_voice_turn(
             _save_session(db, session_id, state, "in_progress")
             db.commit()
             return _language_menu(action_url)
-        selected_language = LANGUAGE_DIGITS.get(speech.strip())
+        selected_language = _selected_language(speech)
         if selected_language is None:
             attempts = int(state.get("attempts", 0)) + 1
             if attempts >= 2:
