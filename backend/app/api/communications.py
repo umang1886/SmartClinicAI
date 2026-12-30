@@ -21,6 +21,7 @@ from app.services.communications import (
     public_webhook_url,
     start_outbound_call,
     verify_twilio_signature,
+    voice_parser_configuration,
 )
 from app.services.jobs import run_due_jobs, schedule_reminder_retry
 from app.services.voice_booking import handle_booking_voice_turn
@@ -109,8 +110,8 @@ def request_voice_booking_call(
     if recent_call:
         raise APIError(409, "VOICE_CALL_ALREADY_REQUESTED", "An appointment call is already in progress or was recently requested.")
     settings = get_settings()
-    if settings.voice_provider == "twilio" and (not settings.mistral_api_key or not settings.mistral_model):
-        raise APIError(503, "VOICE_PARSER_UNAVAILABLE", "Configure MISTRAL_API_KEY and MISTRAL_MODEL before enabling live voice booking.")
+    if settings.voice_provider == "twilio":
+        voice_parser_configuration(settings)
     webhook_url = ""
     callback_url = ""
     if settings.voice_provider == "twilio":

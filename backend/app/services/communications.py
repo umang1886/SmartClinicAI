@@ -164,17 +164,46 @@ def verify_twilio_signature(url: str, parameters: Mapping[str, str], signature: 
     return hmac.compare_digest(expected, signature)
 
 
+def voice_parser_configuration(settings: object | None = None) -> tuple[str, str, str, str]:
+    selected_settings = get_settings() if settings is None else settings
+    provider = getattr(selected_settings, "voice_parser_provider", "mistral")
+    if provider == "groq":
+        api_key = getattr(selected_settings, "groq_api_key", None)
+        model = getattr(selected_settings, "groq_model", None)
+        endpoint = "https://api.groq.com/openai/v1/chat/completions"
+        required_settings = "GROQ_API_KEY and GROQ_MODEL"
+    elif provider == "mistral":
+        api_key = getattr(selected_settings, "mistral_api_key", None)
+        model = getattr(selected_settings, "mistral_model", None)
+        endpoint = "https://api.mistral.ai/v1/chat/completions"
+        required_settings = "MISTRAL_API_KEY and MISTRAL_MODEL"
+    else:
+        raise APIError(
+            503,
+            "VOICE_PARSER_PROVIDER_INVALID",
+            "Set VOICE_PARSER_PROVIDER to groq or mistral.",
+        )
+    if not api_key or not model:
+        logger.error(
+            "%s voice parser is not configured: api_key_present=%s model_present=%s",
+            provider.title(),
+            bool(api_key),
+            bool(model),
+        )
+        raise APIError(
+            503,
+            "VOICE_PARSER_UNAVAILABLE",
+            f"Configure {required_settings} for the selected voice parser.",
+        )
+    return provider, api_key, model, endpoint
+
+
 def parse_voice_utterance(utterance: str, language: str = "en") -> VoiceUtteranceIntent:
     settings = get_settings()
-    if not settings.mistral_api_key or not settings.mistral_model:
-        logger.error(
-            "Mistral voice parser is not configured: api_key_present=%s model_present=%s",
-            bool(settings.mistral_api_key),
-            bool(settings.mistral_model),
-        )
-        raise APIError(503, "VOICE_PARSER_UNAVAILABLE", "Mistral is not configured for voice booking.")
+    provider, api_key, model, endpoint = voice_parser_configuration(settings)
     if not utterance.strip():
         return VoiceUtteranceIntent()
+    provider_name = provider.title()
     language_name = {"en": "English", "hi": "Hindi", "gu": "Gujarati"}.get(language, "English")
     prompt = (
         f"The caller is speaking {language_name}. Interpret the transcript in that language, including "
@@ -191,10 +220,10 @@ def parse_voice_utterance(utterance: str, language: str = "en") -> VoiceUtteranc
     )
     try:
         response = httpx.post(
-            "https://api.mistral.ai/v1/chat/completions",
-            headers={"Authorization": f"Bearer {settings.mistral_api_key}"},
+            endpoint,
+            headers={"Authorization": f"Bearer {api_key}"},
             json={
-                "model": settings.mistral_model,
+                "model": model,
                 "messages": [
                     {
                         "role": "system",
@@ -211,11 +240,11 @@ def parse_voice_utterance(utterance: str, language: str = "en") -> VoiceUtteranc
             timeout=httpx.Timeout(30, connect=10),
         )
     except httpx.RequestError as error:
-        logger.warning("Mistral voice parser request failed: error_type=%s", type(error).__name__)
-        raise APIError(503, "VOICE_PARSER_UNAVAILABLE", "Mistral could not be reached. You can try again later.") from error
+        logger.warning("%s voice parser request failed: error_type=%s", provider_name, type(error).__name__)
+        raise APIError(503, "VOICE_PARSER_UNAVAILABLE", f"{provider_name} could not be reached. You can try again later.") from error
     if response.is_error:
-        logger.warning("Mistral voice parser rejected request: HTTP %s", response.status_code)
-        raise APIError(503, "VOICE_PARSER_UNAVAILABLE", "Mistral could not parse that response. You can try again.")
+        logger.warning("%s voice parser rejected request: HTTP %s", provider_name, response.status_code)
+        raise APIError(503, "VOICE_PARSER_UNAVAILABLE", f"{provider_name} could not parse that response. You can try again.")
     try:
         content = response.json()["choices"][0]["message"]["content"]
         result = VoiceUtteranceIntent.model_validate(json.loads(content))

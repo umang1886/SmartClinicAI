@@ -12,7 +12,7 @@ Companion to `PRD.md` (requirements) and `IMPLEMENTATION_GUIDE.md` (build order)
 | Files | Supabase Storage (private buckets) |
 | Report AI | Google Gemini API |
 | WhatsApp | Twilio WhatsApp API |
-| Voice | Twilio Voice (speech input/output) + Mistral AI |
+| Voice | Twilio Voice (speech input/output) + configured Groq or Mistral parser |
 | Payments | Razorpay |
 | PDF | ReportLab |
 | Hosting | Vercel (frontend), Render (backend) |
@@ -27,7 +27,7 @@ Browser (React)
   '-- FastAPI  (all business data and rules)
          |-- Supabase Postgres
          |-- Supabase Storage
-         '-- Gemini, Mistral, Twilio, Razorpay, SMS
+         '-- Gemini, Groq, Mistral, Twilio, Razorpay, SMS
 ```
 Rules:
 1. The browser never reads or writes business tables directly. Everything goes through FastAPI.
@@ -195,11 +195,11 @@ Instruct the model never to diagnose or suggest medicines, and to treat document
 ### 7.2 Voice booking
 `requested -> greeting -> get doctor/speciality -> get date -> offer up to 3 slots -> confirm -> booked`
 
-- Code controls the steps. Mistral only turns the caller's words into validated booking fields (doctor/speciality, date, one of the offered time slots, and yes/no); the model never books directly.
+- Code controls the steps. The configured Groq or Mistral parser only turns the caller's words into validated booking fields (doctor/speciality, date, one of the offered time slots, and yes/no); the model never books directly.
 - Twilio speech gathering provides speech-to-text; Twilio voice reads replies.
-- The patient must have opted into appointment calls. Speech is sent to Mistral for parsing and is not stored by SmartClinic. Two failed attempts at a step end politely; a portal link is sent on WhatsApp only with separate WhatsApp consent.
+- The patient must have opted into appointment calls. Speech transcripts are sent to the configured Groq or Mistral provider for parsing and are not stored by SmartClinic. Two failed attempts at a step end politely; a portal link is sent on WhatsApp only with separate WhatsApp consent.
 - Book only after an explicit yes. Verify Twilio webhook signatures. Provider mock mode is development/test only.
-- At call start, callers choose English, Hindi, or Gujarati by keypad or by saying the language name. Twilio speech recognition and natural-sounding speech use the selected locale; English and Hindi use Twilio's conversational speech model, while Gujarati uses Twilio's locale-default model. Doctor names and specialities are sent as recognition hints. Empty speech and parser failures receive a localized retry. Mistral handles transliterated and English-mixed Hindi/Gujarati transcripts and returns only structured booking fields. Twilio input logs include whether speech was received and its confidence score, never the transcript. Test recognition and synthesized speech in all three languages before production use.
+- At call start, callers choose English, Hindi, or Gujarati by keypad or by saying the language name. Twilio speech recognition and natural-sounding speech use the selected locale; English and Hindi use Twilio's conversational speech model, while Gujarati uses Twilio's locale-default model. Doctor names and specialities are sent as recognition hints. Empty speech and parser failures receive a localized retry. The configured parser handles transliterated and English-mixed Hindi/Gujarati transcripts and returns only structured booking fields. Twilio input logs include whether speech was received and its confidence score, never the transcript. Test recognition and synthesized speech in all three languages before production use.
 
 ### 7.3 Appointment notifications and reminders
 When a patient has WhatsApp consent, booking queues an idempotent confirmation immediately and an appointment reminder for two hours before the appointment, both in Asia/Kolkata time. Messages include patient and doctor names plus the local date and time. Rescheduling cancels the old pending reminder and queues one for the new time; cancellation, check-in, and completion cancel pending reminders. Appointments booked less than two hours ahead receive a confirmation but no past-due reminder.

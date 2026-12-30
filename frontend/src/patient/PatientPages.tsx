@@ -561,7 +561,8 @@ export function PatientProfilePage() {
           <div>
             <h3 id="communication-consent-heading">Appointment calls and WhatsApp (optional)</h3>
             <p>
-              Automated booking calls use speech recognition and Mistral to understand your spoken choices;
+              Automated booking calls use speech recognition and send the resulting transcript to the
+              clinic's configured AI provider (Groq or Mistral) to understand your spoken choices;
               transcripts are not saved by SmartClinic. WhatsApp is used for clinic updates and reminders.
               You can withdraw either permission at any time.
             </p>

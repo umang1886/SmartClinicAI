@@ -372,6 +372,47 @@ class CommunicationTests(unittest.TestCase):
         ))
         self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
 
+    def test_groq_voice_parser_uses_selected_model_and_json_mode(self) -> None:
+        response = SimpleNamespace(
+            is_error=False,
+            json=lambda: {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "doctor_name": "Dr. Shah",
+                                    "speciality": None,
+                                    "appointment_date": "2027-01-06",
+                                    "slot_choice": 2,
+                                    "confirmation": "yes",
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+        with (
+            patch.object(
+                communications,
+                "get_settings",
+                return_value=SimpleNamespace(
+                    voice_parser_provider="groq",
+                    groq_api_key="groq-test-key",
+                    groq_model="openai/gpt-oss-20b",
+                ),
+            ),
+            patch.object(communications.httpx, "post", return_value=response) as post,
+        ):
+            result = communications.parse_voice_utterance("Option two, yes")
+
+        self.assertEqual(result.doctor_name, "Dr. Shah")
+        self.assertEqual(post.call_args.args[0], "https://api.groq.com/openai/v1/chat/completions")
+        self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer groq-test-key")
+        self.assertEqual(post.call_args.kwargs["json"]["model"], "openai/gpt-oss-20b")
+        self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
+
     def test_mistral_http_failure_logs_status_without_response_body(self) -> None:
         response = SimpleNamespace(is_error=True, status_code=401)
         with (
@@ -675,8 +716,9 @@ class CommunicationTests(unittest.TestCase):
                 "app.api.communications.get_settings",
                 return_value=SimpleNamespace(
                     voice_provider="twilio",
-                    mistral_api_key="test-key",
-                    mistral_model="test-model",
+                    voice_parser_provider="groq",
+                    groq_api_key="test-key",
+                    groq_model="openai/gpt-oss-20b",
                 ),
             ),
             patch(

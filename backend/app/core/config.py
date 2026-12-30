@@ -30,6 +30,7 @@ class Settings:
     gemini_model: str | None = None
     whatsapp_provider: str = "mock"
     voice_provider: str = "mock"
+    voice_parser_provider: str = "mistral"
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = field(default=None, repr=False)
     twilio_sms_number: str | None = None
@@ -37,6 +38,8 @@ class Settings:
     twilio_whatsapp_number: str | None = None
     twilio_whatsapp_appointment_template_sid: str = TWILIO_WHATSAPP_SANDBOX_TEMPLATE_SID
     public_api_url: str | None = None
+    groq_api_key: str | None = field(default=None, repr=False)
+    groq_model: str | None = None
     mistral_api_key: str | None = field(default=None, repr=False)
     mistral_model: str | None = None
     jobs_secret: str | None = field(default=None, repr=False)
@@ -79,6 +82,7 @@ def get_settings() -> Settings:
         gemini_model=os.getenv("GEMINI_MODEL", "").strip() or None,
         whatsapp_provider=os.getenv("WHATSAPP_PROVIDER", "mock").strip().lower(),
         voice_provider=os.getenv("VOICE_PROVIDER", "mock").strip().lower(),
+        voice_parser_provider=os.getenv("VOICE_PARSER_PROVIDER", "mistral").strip().lower(),
         twilio_account_sid=os.getenv("TWILIO_ACCOUNT_SID", "").strip() or None,
         twilio_auth_token=os.getenv("TWILIO_AUTH_TOKEN", "").strip() or None,
         twilio_sms_number=os.getenv("TWILIO_SMS_NUMBER", "").strip() or None,
@@ -95,6 +99,8 @@ def get_settings() -> Settings:
             or TWILIO_WHATSAPP_SANDBOX_TEMPLATE_SID
         ),
         public_api_url=os.getenv("PUBLIC_API_URL", "").strip().rstrip("/") or None,
+        groq_api_key=os.getenv("GROQ_API_KEY", "").strip() or None,
+        groq_model=os.getenv("GROQ_MODEL", "").strip() or None,
         mistral_api_key=os.getenv("MISTRAL_API_KEY", "").strip() or None,
         mistral_model=os.getenv("MISTRAL_MODEL", "").strip() or None,
         jobs_secret=os.getenv("JOBS_SECRET", "").strip() or None,
