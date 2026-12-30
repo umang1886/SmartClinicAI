@@ -448,7 +448,7 @@ def handle_booking_voice_turn(
     language = state.get("language", "en")
     if not isinstance(language, str) or language not in VOICE_LANGUAGES:
         language = "en"
-    logger.info(
+    logger.warning(
         "Voice booking input received: language=%s step=%s speech_present=%s",
         language,
         state.get("step", "doctor"),
@@ -536,7 +536,7 @@ def handle_booking_voice_turn(
         )
 
     step = state.get("step", "doctor")
-    logger.info(
+    logger.warning(
         "Voice booking fields parsed: language=%s step=%s doctor=%s speciality=%s date=%s slot=%s confirmation=%s",
         language,
         step,

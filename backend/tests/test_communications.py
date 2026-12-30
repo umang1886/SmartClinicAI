@@ -937,6 +937,30 @@ class CommunicationTests(unittest.TestCase):
         assert gather is not None
         self.assertIn("मुझे आपकी आवाज़ सुनाई नहीं दी", gather.findtext("Say", ""))
 
+    def test_voice_booking_warning_logs_language_and_parse_fields_not_transcript(self) -> None:
+        session_id = uuid4()
+        db = RecordingSession(
+            first_row={
+                "patient_id": uuid4(),
+                "status": "in_progress",
+                "session_data": {"kind": "booking", "language": "en", "step": "doctor", "attempts": 0},
+                "consent_calls": True,
+            }
+        )
+        utterance = "synthetic private speech"
+        with (
+            patch.object(voice_booking, "parse_voice_utterance", return_value=VoiceUtteranceIntent()),
+            patch.object(voice_booking, "_find_doctors", return_value=[]),
+            self.assertLogs("app.services.voice_booking", level="WARNING") as logs,
+        ):
+            voice_booking.handle_booking_voice_turn(
+                db, session_id, utterance, "https://clinic.example/voice"
+            )  # type: ignore[arg-type]
+
+        self.assertIn("language=en step=doctor speech_present=True", logs.output[0])
+        self.assertTrue(any("doctor=False" in line for line in logs.output))
+        self.assertNotIn(utterance, "\n".join(logs.output))
+
     def test_second_unclear_voice_turn_ends_in_selected_language(self) -> None:
         session_id = uuid4()
         state = {"kind": "booking", "language": "hi", "step": "doctor", "attempts": 1}
