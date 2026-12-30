@@ -78,6 +78,12 @@ function normalizeE164Phone(value: string) {
   return /^\+[1-9]\d{7,14}$/.test(phone) ? phone : null
 }
 
+function normalizeSupabasePhone(value: string | null | undefined) {
+  const phone = value?.trim().replace(/[\s()-]/g, '') ?? ''
+  const normalized = phone.startsWith('+') ? phone : `+${phone}`
+  return /^\+[1-9]\d{7,14}$/.test(normalized) ? normalized : null
+}
+
 export function HomePage() {
   return (
     <main className="public-home">
@@ -280,7 +286,7 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
   const [verified, setVerified] = useState(false)
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !isRegistrationVerified()) return
+    if (!isSupabaseConfigured) return
     let active = true
     void getSupabaseClient().auth.getUser().then(({ data, error: userError }) => {
       if (!active) return
@@ -289,9 +295,13 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
         logAuthFailure('resume_phone_verification', userError)
         return
       }
-      if (data.user?.phone === draft.phone && data.user.phone_confirmed_at) {
+      if (
+        normalizeSupabasePhone(data.user?.phone) === draft.phone
+        && data.user?.phone_confirmed_at
+      ) {
+        markRegistrationVerified()
         setVerified(true)
-      } else {
+      } else if (isRegistrationVerified()) {
         clearRegistrationVerified()
       }
     }).catch((userError: unknown) => {
@@ -336,28 +346,45 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
         const form = new FormData(event.currentTarget)
         const token = String(form.get('token') ?? '').trim()
         const { data, error: verifyError } = await auth.verifyOtp({ phone: draft.phone, token, type: 'sms' })
-        if (verifyError) throw verifyError
-        if (
-          !data.user
-          || data.user.phone !== draft.phone
-          || !data.user.phone_confirmed_at
-        ) {
-          throw new Error('Supabase did not confirm this phone number. Request a new code and try again.')
+        if (verifyError) {
+          const [userResult, sessionResult] = await Promise.all([
+            auth.getUser(),
+            auth.getSession(),
+          ])
+          const currentUser = userResult.data.user
+          const currentSession = sessionResult.data.session
+          if (
+            userResult.error
+            || sessionResult.error
+            || !currentUser?.phone_confirmed_at
+            || normalizeSupabasePhone(currentUser.phone) !== draft.phone
+            || !currentSession?.access_token
+          ) {
+            throw verifyError
+          }
+          markRegistrationVerified()
+          setVerified(true)
+        } else {
+          if (!data.user || normalizeSupabasePhone(data.user.phone) !== draft.phone) {
+            throw new Error('Supabase returned a verification session for a different phone number.')
+          }
+          if (!data.session?.access_token) {
+            throw new Error('Supabase verified the code but did not return a sign-in session. Please sign in and resume registration.')
+          }
+          markRegistrationVerified()
+          setVerified(true)
         }
-        markRegistrationVerified()
-        setVerified(true)
       }
       phase = 'load_verified_session'
       const { data: sessionData, error: sessionError } = await auth.getSession()
       if (sessionError) throw sessionError
       if (
         !sessionData.session
-        || sessionData.session.user.phone !== draft.phone
-        || !sessionData.session.user.phone_confirmed_at
+        || normalizeSupabasePhone(sessionData.session.user.phone) !== draft.phone
       ) {
         clearRegistrationVerified()
         setVerified(false)
-        throw new Error('Your verified phone session is missing or expired. Request a new code and verify again.')
+        throw new Error('Your Supabase session is missing or belongs to a different phone. Sign in again and resume registration.')
       }
 
       phase = 'complete_patient_registration'
@@ -385,7 +412,9 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
       }
     } catch (submitError) {
       logAuthFailure(phase, submitError)
-      if (submitError instanceof ApiError && submitError.status === 401) {
+      if (submitError instanceof ApiError && submitError.code === 'PHONE_UNVERIFIED') {
+        setError('Supabase accepted the OTP, but the backend does not see a confirmed phone. Keep this session and check that frontend and backend use the same Supabase project.')
+      } else if (submitError instanceof ApiError && submitError.status === 401) {
         if (submitError.code === 'MISSING_BEARER_TOKEN') {
           setError('Your phone was verified, but the browser did not send the sign-in session to the clinic server. Refresh the page and try completing registration again.')
         } else if (submitError.code === 'SUPABASE_API_KEY_REJECTED') {
