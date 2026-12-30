@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { Activity, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowRight, CalendarDays, FileText, ShieldCheck } from 'lucide-react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import type { UserRole } from './AuthContext'
 import { useAuth } from './AuthContext'
@@ -99,14 +99,42 @@ export function HomePage() {
         </nav>
       </header>
       <section className="public-home__hero">
-        <p className="eyebrow">ONE ID. ONE PLATFORM. COMPLETE HEALTHCARE.</p>
-        <h1>Care, connected from your first visit.</h1>
-        <p>Book appointments and access your clinic records securely in one place.</p>
-        <div className="public-home__actions">
-          <Link className="button button--primary button--medium" to="/register">Create patient account <ArrowRight size={16} /></Link>
-          <Link className="button button--secondary button--medium" to="/login">Patient sign in</Link>
+        <div className="public-home__hero-copy">
+          <p className="eyebrow">ONE ID. ONE PLATFORM. COMPLETE HEALTHCARE.</p>
+          <h1>Care, connected from your first visit.</h1>
+          <p>Book appointments and access your clinic records securely in one place.</p>
+          <div className="public-home__actions">
+            <Link className="button button--primary button--medium" to="/register">Create patient account <ArrowRight size={16} /></Link>
+            <Link className="button button--secondary button--medium" to="/login">Patient sign in</Link>
+          </div>
+          <div className="public-home__privacy-note"><ShieldCheck aria-hidden="true" size={16} /><span>Your health information stays private to your account.</span></div>
         </div>
+        <aside aria-label="Patient portal features" className="public-home__feature-card">
+          <div className="public-home__feature-card-heading">
+            <span className="public-home__feature-card-mark"><Activity aria-hidden="true" size={18} /></span>
+            <div><p className="eyebrow">YOUR PATIENT PORTAL</p><strong>Every step, in one place</strong></div>
+          </div>
+          <div className="public-home__feature-list">
+            <div className="public-home__feature-row">
+              <span className="public-home__feature-icon"><CalendarDays aria-hidden="true" size={17} /></span>
+              <span><strong>Appointments</strong><small>Book and manage clinic visits.</small></span>
+            </div>
+            <div className="public-home__feature-row">
+              <span className="public-home__feature-icon"><FileText aria-hidden="true" size={17} /></span>
+              <span><strong>Reports and records</strong><small>Find your clinic information when you need it.</small></span>
+            </div>
+            <div className="public-home__feature-row">
+              <span className="public-home__feature-icon"><ShieldCheck aria-hidden="true" size={17} /></span>
+              <span><strong>Private access</strong><small>Your health information is protected by your account.</small></span>
+            </div>
+          </div>
+          <div className="public-home__feature-card-footer"><span aria-hidden="true" />Secure access for every visit</div>
+        </aside>
       </section>
+      <div className="public-home__section-heading">
+        <div><p className="eyebrow">CONNECTED CLINIC WORKFLOW</p><h2>Support at every step of care</h2></div>
+        <p>One clinic platform for patients and care teams.</p>
+      </div>
       <section aria-label="SmartClinic panels" className="public-home__panels">
         <div><span>01</span><strong>Patient portal</strong><p>Appointments and personal clinic records.</p></div>
         <div><span>02</span><strong>Reception</strong><p>Scheduling, check-in, and billing workflows.</p></div>
