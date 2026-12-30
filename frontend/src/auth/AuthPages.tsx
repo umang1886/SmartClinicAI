@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Activity, ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import type { UserRole } from './AuthContext'
@@ -261,8 +261,45 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
   const { refreshProfile } = useAuth()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [patientCode, setPatientCode] = useState('')
-  const verified = isRegistrationVerified()
+  const [verified, setVerified] = useState(isRegistrationVerified())
+
+  useEffect(() => {
+    if (verified) return
+    let active = true
+    void getSupabaseClient().auth.getUser().then(({ data, error: userError }) => {
+      if (!active || userError || !data.user) return
+      const verifiedPhone = normalizeSupabasePhone(data.user.phone ?? '')
+      if (verifiedPhone === draft.phone && data.user.phone_confirmed_at) {
+        markRegistrationVerified()
+        setVerified(true)
+      }
+    }).catch(() => {
+      if (active) console.warn('[auth] Could not check whether patient registration can resume.')
+    })
+    return () => {
+      active = false
+    }
+  }, [draft.phone, verified])
+
+  async function resendCode() {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const { error: resendError } = await getSupabaseClient().auth.resend({
+        type: 'sms',
+        phone: draft.phone,
+      })
+      if (resendError) throw resendError
+      setNotice('Supabase accepted the code request. For a configured test number, use its fixed OTP; otherwise check your SMS.')
+    } catch (resendError) {
+      setError(resendError instanceof Error ? resendError.message : 'A new verification code could not be requested.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -284,20 +321,24 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
         const verifiedPhone = normalizeSupabasePhone(data.user?.phone ?? '')
         if (!data.user || verifiedPhone !== draft.phone) {
           clearRegistrationVerified()
+          setVerified(false)
           throw new Error('Supabase verified a different phone number. Check the registration number and try again.')
         }
         if (!data.session?.access_token) {
           clearRegistrationVerified()
+          setVerified(false)
           throw new Error('Supabase verified the code but did not return a sign-in session. Please sign in and resume registration.')
         }
 
         markRegistrationVerified()
+        setVerified(true)
         accessToken = data.session.access_token
       } else {
         const { data: sessionData, error: sessionError } = await auth.getSession()
         if (sessionError) throw sessionError
         if (!sessionData.session?.access_token) {
           clearRegistrationVerified()
+          setVerified(false)
           throw new Error('Your verified sign-in session expired. Request a new code and verify again.')
         }
         accessToken = sessionData.session.access_token
@@ -335,8 +376,7 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
         } else if (submitError.code === 'SUPABASE_TOKEN_EXPIRED') {
           setError('Your verified session expired before registration finished. Sign in again, then resume registration.')
         } else if (submitError.code === 'PHONE_UNVERIFIED') {
-          clearRegistrationVerified()
-          setError('Supabase did not confirm this phone. Check that the exact international-format test number and OTP are configured in the same Supabase project, then request a new code.')
+          setError('The Supabase session is retained, but the backend did not receive a confirmed-phone status. Do not re-enter the OTP; check that frontend and backend use the same Supabase project.')
         } else if (submitError.code === 'INVALID_SUPABASE_USER_RESPONSE') {
           setError('Supabase accepted your session, but the clinic server could not parse the returned account information. Please share this code with the developer: INVALID_SUPABASE_USER_RESPONSE.')
         } else if (submitError.code === 'INVALID_SUPABASE_SESSION') {
@@ -345,7 +385,12 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
           setError(`Your phone was verified, but the clinic server rejected the Supabase session (${submitError.code}).`)
         }
       } else {
-        setError(submitError instanceof Error ? submitError.message : 'Mobile verification could not be completed.')
+        const message = submitError instanceof Error ? submitError.message : 'Mobile verification could not be completed.'
+        setError(
+          /token has expired or is invalid/i.test(message)
+            ? 'Supabase rejected this code as expired or invalid. Request a new code, or for a configured test number enter its exact fixed OTP.'
+            : message,
+        )
       }
     } finally {
       setBusy(false)
@@ -360,9 +405,15 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
       {patientCode ? <FormSuccess>Your Patient ID is {patientCode}.</FormSuccess> : null}
       <form className="auth-form" onSubmit={submit}>
         {!verified ? <Input autoComplete="one-time-code" inputMode="numeric" label="Verification code" maxLength={6} minLength={6} name="token" pattern="[0-9]{6}" required /> : null}
+        {notice ? <FormSuccess>{notice}</FormSuccess> : null}
         {error ? <FormError>{error}</FormError> : null}
         <Button disabled={busy || !isSupabaseConfigured} type="submit">{busy ? 'Verifying…' : verified ? 'Complete registration' : 'Verify and create account'}</Button>
       </form>
+      {!verified ? (
+        <Button disabled={busy || !isSupabaseConfigured} onClick={() => void resendCode()} type="button" variant="secondary">
+          {busy ? 'Requesting…' : 'Resend code'}
+        </Button>
+      ) : null}
       <button className="auth-back" onClick={() => navigate('/register')} type="button"><ArrowLeft size={15} /> Edit registration details</button>
     </AuthFrame>
   )
