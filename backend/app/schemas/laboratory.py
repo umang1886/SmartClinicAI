@@ -40,6 +40,7 @@ class VerificationConfirm(BaseModel):
 
 class VerificationChallengeResponse(BaseModel):
     masked_phone: str
+    delivery_channel: Literal["sms", "whatsapp"]
     expires_in_seconds: int
     resend_after_seconds: int
 

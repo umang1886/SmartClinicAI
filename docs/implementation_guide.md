@@ -78,6 +78,7 @@ SUPABASE_URL=
 SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
 SMS_PROVIDER=mock
+VERIFICATION_OTP_CHANNEL=whatsapp
 WHATSAPP_PROVIDER=mock
 VOICE_PROVIDER=mock
 PUBLIC_API_URL=
@@ -123,7 +124,7 @@ Each phase has tasks, a prompt and a check. Do not move on until the check passe
 
 ### Phase 2: Authentication and roles
 - Register, OTP, patient login, password reset, staff login, `require_role`, route guards, layouts for five panels.
-- Registration and password-reset OTPs use Supabase Auth directly. Configure the Supabase Phone provider with Twilio credentials and its SMS template in Supabase Authentication settings; backend visit OTPs are sent separately through Twilio WhatsApp. A number listed under “Test Phone Numbers and OTPs” uses its configured fixed code and will not receive a real SMS, so remove production/test-recipient numbers from that list. Implement and test registration resend plus Supabase `verifyOtp`; never hardcode or bypass OTP verification.
+- Registration and password-reset OTPs use Supabase Auth directly. Configure the Supabase Phone provider with Twilio credentials and its SMS template in Supabase Authentication settings; backend visit OTPs use the channel selected by `VERIFICATION_OTP_CHANNEL`. A number listed under “Test Phone Numbers and OTPs” uses its configured fixed code and will not receive a real SMS, so remove production/test-recipient numbers from that list. Implement and test registration resend plus Supabase `verifyOtp`; never hardcode or bypass OTP verification.
 - **Check:**
   - [ ] Register page has no role field
   - [ ] Sending `role=doctor` in the request still creates a patient
@@ -145,7 +146,7 @@ Each phase has tasks, a prompt and a check. Do not move on until the check passe
 ### Phase 6: Laboratory panel
 - Visit OTP and grants, test selection, statuses, PDF upload, charges, patient report view, mock notification.
 - **Check:** no access without OTP; a wrong or expired OTP fails; the report is linked to the right visit; patient B cannot open patient A's file.
-- In local development/test, `WHATSAPP_PROVIDER=mock` writes only a masked number to the notification record and prints the OTP to the API console; the code is never returned by the API or stored as plaintext. For Railway, set `WHATSAPP_PROVIDER=twilio`, `TWILIO_WHATSAPP_NUMBER`, `TWILIO_WHATSAPP_VERIFICATION_TEMPLATE_SID`, `TWILIO_ACCOUNT_SID`, and `TWILIO_AUTH_TOKEN` in Railway Variables. The verification template must be an approved `whatsapp/authentication` Content Template with a Copy Code action and five-minute expiry. The patient must have enabled WhatsApp consent, and test recipients must have joined the Twilio Sandbox. Failed Twilio sends return an error instead of logging the code. Patient registration and password-reset OTPs remain managed by Supabase Auth and must be configured separately in Supabase Authentication settings. Configure `SUPABASE_SERVICE_ROLE_KEY` only in the backend environment and apply the private report-storage migration before testing uploads.
+- In local development/test, mock delivery writes only a masked number to the notification record and prints the OTP to the API console; the code is never returned by the API or stored as plaintext. Choose `VERIFICATION_OTP_CHANNEL=whatsapp` with `WHATSAPP_PROVIDER=twilio`, `TWILIO_WHATSAPP_NUMBER`, and an approved `TWILIO_WHATSAPP_VERIFICATION_TEMPLATE_SID`, or choose `VERIFICATION_OTP_CHANNEL=sms` with `SMS_PROVIDER=twilio` and an SMS-capable `TWILIO_SMS_NUMBER`. Both Twilio channels use `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`. WhatsApp requires patient consent and an approved Authentication template; Sandbox recipients must have joined the Sandbox. SMS to Indian numbers may require DLT registration, and Twilio trial accounts may restrict recipients to verified numbers. Failed Twilio sends return an error instead of logging the code. Patient registration and password-reset OTPs remain managed by Supabase Auth. Configure `SUPABASE_SERVICE_ROLE_KEY` only in the backend environment and apply the private report-storage migration before testing uploads.
 
 ### Phase 7: Pharmacy panel
 - Verification, dispensing with FEFO, inventory, batches, suppliers, purchases, returns, wastage, alerts, history.

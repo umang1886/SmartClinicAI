@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import APIError
-from app.services.communications import send_whatsapp_message
+from app.services.communications import send_sms_message, send_whatsapp_message
 from app.services.laboratory import mask_phone
 
 logger = logging.getLogger(__name__)
@@ -25,39 +25,64 @@ def deliver_verification_otp(
 ) -> None:
     settings = get_settings()
     masked_phone = mask_phone(phone)
-    if settings.whatsapp_provider == "mock":
-        if settings.app_env not in {"development", "test"}:
-            raise APIError(503, "WHATSAPP_MOCK_DISABLED", "Mock WhatsApp is disabled outside development and test.")
-        logger.warning("Mock %s verification WhatsApp to %s: code %s", purpose, masked_phone, code)
-        delivery_mode = "mock"
-        provider_message_id = None
-    elif settings.whatsapp_provider == "twilio":
-        template_sid = settings.twilio_whatsapp_verification_template_sid
-        if not template_sid:
-            raise APIError(
-                503,
-                "WHATSAPP_VERIFICATION_TEMPLATE_UNAVAILABLE",
-                "Configure an approved Twilio WhatsApp authentication template for verification codes.",
+    if settings.verification_otp_channel == "sms":
+        if settings.sms_provider == "mock":
+            if settings.app_env not in {"development", "test"}:
+                raise APIError(503, "SMS_MOCK_DISABLED", "Mock SMS is disabled outside development and test.")
+            logger.warning("Mock %s verification SMS to %s: code %s", purpose, masked_phone, code)
+            delivery_mode = "mock"
+            provider_message_id = None
+        elif settings.sms_provider == "twilio":
+            provider_message_id = send_sms_message(
+                phone,
+                f"Your SmartClinic verification code is {code}. It expires in 5 minutes. Do not share it.",
             )
-        provider_message_id = send_whatsapp_message(
-            phone,
-            "",
-            template=f"{purpose}_visit_verification",
-            content_sid=template_sid,
-            content_variables={"1": code},
-        )
-        delivery_mode = "twilio_whatsapp"
+            delivery_mode = "twilio_sms"
+        else:
+            raise APIError(503, "SMS_PROVIDER_INVALID", "Configure SMS_PROVIDER as mock or twilio.")
+        channel = "sms"
+    elif settings.verification_otp_channel == "whatsapp":
+        if settings.whatsapp_provider == "mock":
+            if settings.app_env not in {"development", "test"}:
+                raise APIError(
+                    503,
+                    "WHATSAPP_MOCK_DISABLED",
+                    "Mock WhatsApp is disabled outside development and test.",
+                )
+            logger.warning("Mock %s verification WhatsApp to %s: code %s", purpose, masked_phone, code)
+            delivery_mode = "mock"
+            provider_message_id = None
+        elif settings.whatsapp_provider == "twilio":
+            template_sid = settings.twilio_whatsapp_verification_template_sid
+            if not template_sid:
+                raise APIError(
+                    503,
+                    "WHATSAPP_VERIFICATION_TEMPLATE_UNAVAILABLE",
+                    "Configure an approved Twilio WhatsApp authentication template for verification codes.",
+                )
+            provider_message_id = send_whatsapp_message(
+                phone,
+                "",
+                template=f"{purpose}_visit_verification",
+                content_sid=template_sid,
+                content_variables={"1": code},
+            )
+            delivery_mode = "twilio_whatsapp"
+        else:
+            raise APIError(503, "WHATSAPP_PROVIDER_INVALID", "Configure WHATSAPP_PROVIDER as mock or twilio.")
+        channel = "whatsapp"
     else:
-        raise APIError(503, "WHATSAPP_PROVIDER_INVALID", "Configure WHATSAPP_PROVIDER as mock or twilio.")
+        raise APIError(503, "VERIFICATION_OTP_CHANNEL_INVALID", "Set VERIFICATION_OTP_CHANNEL to sms or whatsapp.")
     db.execute(
         text(
             """
             insert into public.notifications (patient_id, channel, template, status, payload)
-            values (:patient_id, 'whatsapp', :template, 'sent', cast(:payload as jsonb))
+            values (:patient_id, :channel, :template, 'sent', cast(:payload as jsonb))
             """
         ),
         {
             "patient_id": patient_id,
+            "channel": channel,
             "template": f"{purpose}_visit_verification",
             "payload": json.dumps(
                 {

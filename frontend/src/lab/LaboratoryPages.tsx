@@ -54,7 +54,12 @@ type LabWorklistItem = {
   status: 'ordered' | 'sample_collected' | 'in_progress' | 'completed' | 'uploaded'
 }
 type SignedReportURL = { url: string; expires_in_seconds: number }
-type LabChallenge = { masked_phone: string; expires_in_seconds: number; resend_after_seconds: number }
+type LabChallenge = {
+  masked_phone: string
+  delivery_channel: 'sms' | 'whatsapp'
+  expires_in_seconds: number
+  resend_after_seconds: number
+}
 
 const nextOrderStatus: Partial<Record<LabOrderStatus, LabOrderStatus>> = {
   ordered: 'sample_collected',
@@ -190,7 +195,8 @@ function useLabVisit(initialPatientCode = '', initialVisitId = '') {
         body: { patient_code: patientCode.trim().toUpperCase(), purpose: 'lab' },
       })
       setChallenge(result)
-      setMessage(`Verification code sent to ${result.masked_phone} on WhatsApp. It expires in five minutes.`)
+      const channel = result.delivery_channel === 'sms' ? 'SMS' : 'WhatsApp'
+      setMessage(`Verification code sent to ${result.masked_phone} by ${channel}. It expires in five minutes.`)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not request a verification code.')
     } finally {

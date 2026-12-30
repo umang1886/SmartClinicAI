@@ -21,6 +21,7 @@ class Settings:
     sms_provider: str
     frontend_origins: tuple[str, ...] = ()
     pharmacy_near_expiry_days: int = 60
+    verification_otp_channel: str = "whatsapp"
     payment_provider: str = "mock"
     razorpay_key_id: str | None = None
     razorpay_key_secret: str | None = field(default=None, repr=False)
@@ -73,6 +74,7 @@ def get_settings() -> Settings:
         supabase_anon_key=os.getenv("SUPABASE_ANON_KEY", "").strip() or None,
         supabase_service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip() or None,
         sms_provider=os.getenv("SMS_PROVIDER", "mock").strip().lower(),
+        verification_otp_channel=os.getenv("VERIFICATION_OTP_CHANNEL", "whatsapp").strip().lower(),
         pharmacy_near_expiry_days=_pharmacy_near_expiry_days(),
         payment_provider=os.getenv("PAYMENT_PROVIDER", "mock").strip().lower(),
         razorpay_key_id=os.getenv("RAZORPAY_KEY_ID", "").strip() or None,

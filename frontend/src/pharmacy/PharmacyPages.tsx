@@ -99,7 +99,12 @@ type StockMovement = {
   actor_name: string | null
   created_at: string
 }
-type VerificationChallenge = { masked_phone: string; expires_in_seconds: number; resend_after_seconds: number }
+type VerificationChallenge = {
+  masked_phone: string
+  delivery_channel: 'sms' | 'whatsapp'
+  expires_in_seconds: number
+  resend_after_seconds: number
+}
 
 function formatCurrency(paise: number) {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(paise / 100)
@@ -203,7 +208,8 @@ export function PharmacyDispensingPage() {
         body: { patient_code: patientCode.trim().toUpperCase(), purpose: 'pharmacy' },
       })
       setChallenge(result)
-      setMessage(`Verification code sent to ${result.masked_phone} on WhatsApp. It expires in five minutes.`)
+      const channel = result.delivery_channel === 'sms' ? 'SMS' : 'WhatsApp'
+      setMessage(`Verification code sent to ${result.masked_phone} by ${channel}. It expires in five minutes.`)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not request a verification code.')
     } finally {
@@ -267,7 +273,7 @@ export function PharmacyDispensingPage() {
             <Button disabled={loading || otp.length !== 6} type="submit">{loading ? 'Verifying…' : 'Verify and open prescription'}</Button>
           </form>
         ) : null}
-        {challenge ? <p className="pharmacy-muted">Code sent to {challenge.masked_phone} on WhatsApp; expires in five minutes. Resend is limited to once per 60 seconds.</p> : null}
+        {challenge ? <p className="pharmacy-muted">Code sent to {challenge.masked_phone} by {challenge.delivery_channel === 'sms' ? 'SMS' : 'WhatsApp'}; expires in five minutes. Resend is limited to once per 60 seconds.</p> : null}
         {message ? <p className="auth-alert auth-alert--success" role="status">{message}</p> : null}
         {error ? <p className="auth-alert auth-alert--error" role="alert">{error}</p> : null}
       </section>

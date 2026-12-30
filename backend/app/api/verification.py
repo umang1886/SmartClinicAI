@@ -102,8 +102,10 @@ def request_lab_verification(
     settings = get_settings()
     if not settings.supabase_service_role_key:
         raise APIError(503, "OTP_UNAVAILABLE", "Verification is not configured.")
+    if settings.verification_otp_channel not in {"sms", "whatsapp"}:
+        raise APIError(503, "VERIFICATION_OTP_CHANNEL_INVALID", "Set VERIFICATION_OTP_CHANNEL to sms or whatsapp.")
     patient = _patient_and_phone(db, payload.patient_code)
-    if not patient.get("consent_whatsapp"):
+    if settings.verification_otp_channel == "whatsapp" and not patient.get("consent_whatsapp"):
         raise APIError(
             403,
             "WHATSAPP_CONSENT_REQUIRED",
@@ -165,6 +167,7 @@ def request_lab_verification(
     db.commit()
     return VerificationChallengeResponse(
         masked_phone=mask_phone(str(patient["phone"])),
+        delivery_channel=settings.verification_otp_channel,
         expires_in_seconds=int(OTP_LIFETIME.total_seconds()),
         resend_after_seconds=int(OTP_RESEND_DELAY.total_seconds()),
     )
