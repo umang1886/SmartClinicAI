@@ -11,11 +11,13 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import APIError
+from app.schemas.communications import VoiceUtteranceIntent
 from app.services.appointments import INDIA_TIME, appointment_conflict, available_slots, validate_slot
 from app.services.communications import parse_voice_utterance, send_whatsapp_message
 from app.services.notifications import schedule_appointment_notifications
 
 logger = logging.getLogger(__name__)
+MAX_INPUT_ATTEMPTS = 3
 
 
 class VoiceLanguage(TypedDict):
@@ -60,17 +62,17 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
         "doctor_missing": (
             "Sorry, I didn't catch that. Please tell me the doctor's name, or what kind of doctor you need."
         ),
-        "doctors_found": "I found {doctors}. Which doctor would you like to see?",
+        "doctors_found": "I found these doctors: {doctors}. Say the doctor's name or press 1, 2, or 3.",
         "doctor_selected": "Of course. I'll look for an appointment with Dr. {doctor}. What date works best for you?",
         "future_date": "I didn't catch a future date. Which date would work best for you?",
         "no_slots": "I don't see an available time on that date. Could we try another date?",
-        "slots_found": "I have these times: {choices}. Which one works for you? Please say option one, two, or three.",
-        "slot_choice": "Sorry, I didn't catch which time you wanted. Please say option one, two, or three.",
+        "slots_found": "I have these times: {choices}. Which one works for you? Say or press option one, two, or three.",
+        "slot_choice": "Sorry, I didn't catch which time you wanted. Say or press option one, two, or three.",
         "confirm": (
             "Just to confirm: Dr. {doctor}, {date} at {time}. "
-            "Shall I book that for you? Please say yes or no."
+            "Shall I book that for you? Say yes or no, or press 1 for yes and 2 for no."
         ),
-        "yes_no": "Please say yes to book this appointment, or no to cancel.",
+        "yes_no": "Say yes to book this appointment or no to cancel, or press 1 for yes and 2 for no.",
         "cancelled": "No problem, I haven't booked it. You can call again when you're ready. Goodbye.",
         "booked": (
             "You're all set! Your appointment with Dr. {doctor} on {date} at {time} is booked. "
@@ -99,20 +101,20 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
         "doctor_missing": (
             "माफ़ कीजिए, मैं समझ नहीं पाया। डॉक्टर का नाम बताइए, या बताइए कि आपको किस तरह का डॉक्टर चाहिए।"
         ),
-        "doctors_found": "मुझे ये डॉक्टर मिले: {doctors}। आप इनमें से किस डॉक्टर से मिलना चाहेंगे?",
+        "doctors_found": "मुझे ये डॉक्टर मिले: {doctors}। डॉक्टर का नाम कहें या 1, 2 या 3 दबाएँ।",
         "doctor_selected": "बहुत अच्छा। मैं डॉ. {doctor} के साथ अपॉइंटमेंट देखता हूँ। आप किस तारीख को आना चाहेंगे?",
         "future_date": "माफ़ कीजिए, मैं तारीख ठीक से नहीं समझ पाया। आप किस भविष्य की तारीख को आना चाहेंगे?",
         "no_slots": "उस तारीख को अभी कोई समय उपलब्ध नहीं है। क्या आप कोई दूसरी तारीख बताना चाहेंगे?",
         "slots_found": (
             "ये समय उपलब्ध हैं: {choices}। इनमें से कौन-सा समय आपके लिए ठीक रहेगा? "
-            "कृपया विकल्प 1, 2 या 3 बताइए।"
+            "कृपया विकल्प 1, 2 या 3 कहें या दबाएँ।"
         ),
-        "slot_choice": "माफ़ कीजिए, समय का विकल्प स्पष्ट नहीं हुआ। कृपया विकल्प 1, 2 या 3 बताइए।",
+        "slot_choice": "माफ़ कीजिए, समय का विकल्प स्पष्ट नहीं हुआ। कृपया विकल्प 1, 2 या 3 कहें या दबाएँ।",
         "confirm": (
             "एक बार पुष्टि कर लूँ: डॉ. {doctor} के साथ {date} को {time} बजे। "
-            "क्या मैं यह अपॉइंटमेंट बुक कर दूँ? हाँ कहें या नहीं।"
+            "क्या मैं यह अपॉइंटमेंट बुक कर दूँ? हाँ या नहीं कहें, या हाँ के लिए 1 और नहीं के लिए 2 दबाएँ।"
         ),
-        "yes_no": "बुक करने के लिए हाँ कहें, या रद्द करने के लिए नहीं कहें।",
+        "yes_no": "बुक करने के लिए हाँ या रद्द करने के लिए नहीं कहें, या हाँ के लिए 1 और नहीं के लिए 2 दबाएँ।",
         "cancelled": "ठीक है, मैंने अपॉइंटमेंट बुक नहीं की है। जब आप तैयार हों, फिर से कॉल करें। नमस्ते।",
         "booked": (
             "आपकी अपॉइंटमेंट बुक हो गई है। डॉ. {doctor} के साथ {date} को {time} बजे आपकी मुलाकात है। "
@@ -141,20 +143,20 @@ VOICE_PROMPTS: dict[str, dict[str, str]] = {
         "doctor_missing": (
             "માફ કરશો, હું સમજી શક્યો નહીં. ડૉક્ટરનું નામ કહો, અથવા કેવા ડૉક્ટરની જરૂર છે તે કહો."
         ),
-        "doctors_found": "મને આ ડૉક્ટરો મળ્યા: {doctors}. તમે કોની સાથે એપોઇન્ટમેન્ટ લેવા માંગો છો?",
+        "doctors_found": "મને આ ડૉક્ટરો મળ્યા: {doctors}. ડૉક્ટરનું નામ કહો અથવા 1, 2 કે 3 દબાવો.",
         "doctor_selected": "બરાબર. હું ડૉ. {doctor} સાથેની એપોઇન્ટમેન્ટ તપાસું છું. તમે કઈ તારીખે આવવા માંગો છો?",
         "future_date": "માફ કરશો, તારીખ બરાબર સમજાઈ નહીં. તમે કઈ આવનારી તારીખે આવવા માંગો છો?",
         "no_slots": "આ તારીખે હાલમાં કોઈ સમય ઉપલબ્ધ નથી. શું તમે બીજી તારીખ પસંદ કરશો?",
         "slots_found": (
             "આ સમય ઉપલબ્ધ છે: {choices}. તમારા માટે કયો સમય અનુકૂળ છે? "
-            "કૃપા કરીને વિકલ્પ 1, 2 અથવા 3 કહો."
+            "કૃપા કરીને વિકલ્પ 1, 2 અથવા 3 કહો અથવા દબાવો."
         ),
-        "slot_choice": "માફ કરશો, સમયનો વિકલ્પ સમજાયો નહીં. કૃપા કરીને વિકલ્પ 1, 2 અથવા 3 કહો.",
+        "slot_choice": "માફ કરશો, સમયનો વિકલ્પ સમજાયો નહીં. કૃપા કરીને વિકલ્પ 1, 2 અથવા 3 કહો અથવા દબાવો.",
         "confirm": (
             "એકવાર ખાતરી કરું: ડૉ. {doctor} સાથે {date}ના રોજ {time} વાગ્યે. "
-            "શું હું આ એપોઇન્ટમેન્ટ બુક કરું? હા અથવા ના કહો."
+            "શું હું આ એપોઇન્ટમેન્ટ બુક કરું? હા અથવા ના કહો, અથવા હા માટે 1 અને ના માટે 2 દબાવો."
         ),
-        "yes_no": "બુક કરવા માટે હા કહો, અથવા રદ કરવા માટે ના કહો.",
+        "yes_no": "બુક કરવા માટે હા અથવા રદ કરવા માટે ના કહો, અથવા હા માટે 1 અને ના માટે 2 દબાવો.",
         "cancelled": "બરાબર, મેં એપોઇન્ટમેન્ટ બુક કરી નથી. તૈયાર હો ત્યારે ફરીથી ફોન કરજો. આવજો.",
         "booked": (
             "તમારી એપોઇન્ટમેન્ટ બુક થઈ ગઈ છે. ડૉ. {doctor} સાથે {date}ના રોજ {time} વાગ્યે મળવાનું છે. "
@@ -221,7 +223,8 @@ def _gather(
     voice = _voice_language(language)
     gather_attributes = {
         "action": action_url,
-        "input": "speech",
+        "input": "dtmf speech",
+        "numDigits": "1",
         "language": voice["locale"],
         "method": "POST",
         "speechTimeout": "5",
@@ -409,7 +412,7 @@ def _retry_or_end(
     hints: list[str] | None = None,
 ) -> str:
     attempts = int(state.get("attempts", 0)) + 1
-    if attempts >= 2:
+    if attempts >= MAX_INPUT_ATTEMPTS:
         _save_session(db, session_id, state, "fallback")
         _offer_portal_if_consented(db, patient_id)
         db.commit()
@@ -474,7 +477,7 @@ def handle_booking_voice_turn(
         selected_language = _selected_language(speech)
         if selected_language is None:
             attempts = int(state.get("attempts", 0)) + 1
-            if attempts >= 2:
+            if attempts >= MAX_INPUT_ATTEMPTS:
                 _save_session(db, session_id, state, "fallback")
                 _offer_portal_if_consented(db, patient_id)
                 db.commit()
@@ -513,29 +516,41 @@ def handle_booking_voice_turn(
             language,
             hints,
         )
-    try:
-        intent = parse_voice_utterance(speech, language)
-    except APIError as error:
-        logger.warning("Voice booking parser failed with code %s.", error.detail.get("code", "VOICE_ERROR"))
-        db.rollback()
-        step = state.get("step", "doctor")
-        hints = None
-        if step == "doctor":
-            hints = _doctor_speech_hints(db)
-        elif step == "doctor_choice":
-            hints = _doctor_speech_hints(db, state.get("doctor_choices", []))
-        return _retry_or_end(
-            db,
-            session_id,
-            patient_id,
-            state,
-            action_url,
-            _prompt(language, "parser_retry"),
-            language,
-            hints,
-        )
-
     step = state.get("step", "doctor")
+    intent: VoiceUtteranceIntent | None = None
+    if step == "doctor_choice" and speech in {"1", "2", "3"}:
+        choices = state.get("doctor_choices", [])
+        choice_index = int(speech) - 1
+        if choice_index < len(choices):
+            intent = VoiceUtteranceIntent(doctor_name=str(choices[choice_index]["name"]))
+        else:
+            intent = VoiceUtteranceIntent()
+    elif step == "slot" and speech in {"1", "2", "3"}:
+        intent = VoiceUtteranceIntent(slot_choice=int(speech))
+    elif step == "confirm" and speech in {"1", "2"}:
+        intent = VoiceUtteranceIntent(confirmation="yes" if speech == "1" else "no")
+
+    if intent is None:
+        try:
+            intent = parse_voice_utterance(speech, language)
+        except APIError as error:
+            logger.warning("Voice booking parser failed with code %s.", error.detail.get("code", "VOICE_ERROR"))
+            db.rollback()
+            hints = None
+            if step == "doctor":
+                hints = _doctor_speech_hints(db)
+            elif step == "doctor_choice":
+                hints = _doctor_speech_hints(db, state.get("doctor_choices", []))
+            return _retry_or_end(
+                db,
+                session_id,
+                patient_id,
+                state,
+                action_url,
+                _prompt(language, "parser_retry"),
+                language,
+                hints,
+            )
     logger.warning(
         "Voice booking fields parsed: language=%s step=%s doctor=%s speciality=%s date=%s slot=%s confirmation=%s",
         language,
@@ -562,7 +577,12 @@ def handle_booking_voice_turn(
                 for candidate in candidates[:3]
             ]
             state["attempts"] = 0
-            doctors = ", ".join(f"Dr. {candidate['full_name']}" for candidate in candidates[:3])
+            number_words = {"en": ("one", "two", "three"), "hi": ("एक", "दो", "तीन"), "gu": ("એક", "બે", "ત્રણ")}
+            option_word = {"en": "option", "hi": "विकल्प", "gu": "વિકલ્પ"}[language]
+            doctors = "; ".join(
+                f"{option_word} {number_words[language][index]}, Dr. {candidate['full_name']}"
+                for index, candidate in enumerate(candidates[:3])
+            )
             _save_session(db, session_id, state)
             db.commit()
             return _gather(

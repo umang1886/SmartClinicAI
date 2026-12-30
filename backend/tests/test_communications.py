@@ -662,6 +662,9 @@ class CommunicationTests(unittest.TestCase):
             confirmation="yes",
         ))
         self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
+        timeout = post.call_args.kwargs["timeout"]
+        self.assertEqual(timeout.connect, 3)
+        self.assertEqual(timeout.read, 8)
 
     def test_groq_voice_parser_uses_selected_model_and_json_mode(self) -> None:
         response = SimpleNamespace(
@@ -1205,6 +1208,8 @@ class CommunicationTests(unittest.TestCase):
                 assert gather is not None
                 self.assertEqual(gather.get("language"), locale)
                 self.assertEqual(gather.get("speechModel"), speech_model)
+                self.assertEqual(gather.get("input"), "dtmf speech")
+                self.assertEqual(gather.get("numDigits"), "1")
                 self.assertEqual(gather.get("speechTimeout"), "5")
                 self.assertEqual(gather.get("timeout"), "10")
                 self.assertIn(voice_booking.VOICE_SPEECH_HINTS[language][0], gather.get("hints", ""))
@@ -1277,9 +1282,9 @@ class CommunicationTests(unittest.TestCase):
         self.assertTrue(any("doctor=False" in line for line in logs.output))
         self.assertNotIn(utterance, "\n".join(logs.output))
 
-    def test_second_unclear_voice_turn_ends_in_selected_language(self) -> None:
+    def test_third_unclear_voice_turn_ends_in_selected_language(self) -> None:
         session_id = uuid4()
-        state = {"kind": "booking", "language": "hi", "step": "doctor", "attempts": 1}
+        state = {"kind": "booking", "language": "hi", "step": "doctor", "attempts": 2}
         db = RecordingSession(
             first_row={
                 "patient_id": uuid4(),
@@ -1304,6 +1309,73 @@ class CommunicationTests(unittest.TestCase):
         saved_session = db.parameters[saved_session_index]
         assert isinstance(saved_session, dict)
         self.assertEqual(saved_session["status"], "fallback")
+
+    def test_dtmf_slot_choice_skips_external_voice_parser(self) -> None:
+        session_id = uuid4()
+        slots = [
+            {"starts_at": "2027-01-06T09:00:00+05:30", "label": "09:00 AM"},
+            {"starts_at": "2027-01-06T09:30:00+05:30", "label": "09:30 AM"},
+        ]
+        state = {
+            "kind": "booking",
+            "language": "en",
+            "step": "slot",
+            "attempts": 0,
+            "doctor_id": str(uuid4()),
+            "doctor_name": "Dr. Test",
+            "appointment_date": "2027-01-06",
+            "slots": slots,
+        }
+        db = RecordingSession(
+            first_row={
+                "patient_id": uuid4(),
+                "status": "in_progress",
+                "session_data": state,
+                "consent_calls": True,
+            }
+        )
+        with patch.object(voice_booking, "parse_voice_utterance") as parser:
+            twiml = voice_booking.handle_booking_voice_turn(
+                db, session_id, "2", "https://clinic.example/voice"
+            )  # type: ignore[arg-type]
+
+        parser.assert_not_called()
+        saved_state = json.loads(db.parameters[1]["session_data"])  # type: ignore[index]
+        self.assertEqual(saved_state["step"], "confirm")
+        self.assertEqual(saved_state["selected_slot"], slots[1])
+        self.assertIn("press 1 for yes", ET.fromstring(twiml).findtext("Gather/Say", ""))
+
+    def test_dtmf_doctor_choice_skips_external_voice_parser(self) -> None:
+        session_id = uuid4()
+        doctor_id = uuid4()
+        state = {
+            "kind": "booking",
+            "language": "en",
+            "step": "doctor_choice",
+            "attempts": 0,
+            "doctor_choices": [
+                {"id": str(uuid4()), "name": "Dr. A", "speciality": "Cardiology"},
+                {"id": str(doctor_id), "name": "Dr. B", "speciality": "Dermatology"},
+            ],
+        }
+        db = RecordingSession(
+            first_row={
+                "patient_id": uuid4(),
+                "status": "in_progress",
+                "session_data": state,
+                "consent_calls": True,
+            }
+        )
+        with patch.object(voice_booking, "parse_voice_utterance") as parser:
+            voice_booking.handle_booking_voice_turn(
+                db, session_id, "2", "https://clinic.example/voice"
+            )  # type: ignore[arg-type]
+
+        parser.assert_not_called()
+        saved_state = json.loads(db.parameters[1]["session_data"])  # type: ignore[index]
+        self.assertEqual(saved_state["step"], "date")
+        self.assertEqual(saved_state["doctor_id"], str(doctor_id))
+        self.assertEqual(saved_state["doctor_name"], "Dr. B")
 
     def test_voice_booking_does_not_create_appointment_without_explicit_yes(self) -> None:
         session_id = uuid4()
@@ -1363,7 +1435,7 @@ class CommunicationTests(unittest.TestCase):
                 voice_booking,
                 "parse_voice_utterance",
                 return_value=VoiceUtteranceIntent(confirmation="yes"),
-            ),
+            ) as parser,
             patch.object(
                 voice_booking,
                 "validate_slot",
@@ -1372,9 +1444,10 @@ class CommunicationTests(unittest.TestCase):
             patch.object(voice_booking, "schedule_appointment_notifications") as schedule_notifications,
         ):
             twiml = voice_booking.handle_booking_voice_turn(
-                db, session_id, "yes", "https://clinic.example/voice"
+                db, session_id, "1", "https://clinic.example/voice"
             )  # type: ignore[arg-type]
 
+        parser.assert_not_called()
         inserts = [query for query in db.statements if "insert into public.appointments" in query]
         self.assertEqual(len(inserts), 1)
         params = db.parameters[db.statements.index(inserts[0])]

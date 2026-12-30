@@ -270,7 +270,7 @@ def parse_voice_utterance(utterance: str, language: str = "en") -> VoiceUtteranc
                 "response_format": response_format,
                 "temperature": 0,
             },
-            timeout=httpx.Timeout(30, connect=10),
+            timeout=httpx.Timeout(8, connect=3),
         )
     except httpx.RequestError as error:
         logger.warning("%s voice parser request failed: error_type=%s", provider_name, type(error).__name__)
