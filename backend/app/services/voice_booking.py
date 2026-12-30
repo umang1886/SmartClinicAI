@@ -31,11 +31,6 @@ VOICE_LANGUAGES: dict[str, VoiceLanguage] = {
     "gu": {"locale": "gu-IN", "voice": "Google.gu-IN-Chirp3-HD-Aoede"},
 }
 
-VOICE_SPEECH_MODELS = {
-    "en": "experimental_conversations",
-    "hi": "experimental_conversations",
-}
-
 VOICE_SPEECH_HINTS = {
     "en": ("doctor", "appointment", "tomorrow", "next week", "yes", "no", "one", "two", "three"),
     "hi": ("डॉक्टर", "अपॉइंटमेंट", "कल", "परसों", "हाँ", "जी हाँ", "नहीं", "एक", "दो", "तीन"),
@@ -227,13 +222,10 @@ def _gather(
         "numDigits": "1",
         "language": voice["locale"],
         "method": "POST",
-        "speechTimeout": "5",
-        "timeout": "10",
+        "speechTimeout": "auto",
+        "timeout": "20",
         "actionOnEmptyResult": "true",
     }
-    speech_model = VOICE_SPEECH_MODELS.get(language)
-    if speech_model:
-        gather_attributes["speechModel"] = speech_model
     recognized_hints = list(VOICE_SPEECH_HINTS.get(language, VOICE_SPEECH_HINTS["en"]))
     recognized_hints.extend(hints or [])
     recognized_hints = list(
@@ -268,12 +260,11 @@ def _language_menu(action_url: str, message: str | None = None) -> str:
             "action": action_url,
             "input": "dtmf speech",
             "language": voice["locale"],
-            "speechModel": "experimental_utterances",
             "hints": "English,Hindi,Gujarati,अंग्रेज़ी,हिंदी,ગુજરાતી",
             "numDigits": "1",
             "method": "POST",
-            "speechTimeout": "3",
-            "timeout": "7",
+            "speechTimeout": "auto",
+            "timeout": "15",
             "actionOnEmptyResult": "true",
         },
     )

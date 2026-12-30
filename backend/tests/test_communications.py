@@ -1130,8 +1130,9 @@ class CommunicationTests(unittest.TestCase):
         self.assertEqual(gather.get("input"), "dtmf speech")
         self.assertEqual(gather.get("numDigits"), "1")
         self.assertEqual(gather.get("language"), "en-IN")
-        self.assertEqual(gather.get("speechModel"), "experimental_utterances")
-        self.assertEqual(gather.get("speechTimeout"), "3")
+        self.assertIsNone(gather.get("speechModel"))
+        self.assertEqual(gather.get("speechTimeout"), "auto")
+        self.assertEqual(gather.get("timeout"), "15")
         self.assertIn("or say English", gather.findtext("Say", ""))
         self.assertIn("or say Hindi", gather.findtext("Say", ""))
         self.assertIn("or say Gujarati", gather.findtext("Say", ""))
@@ -1177,11 +1178,11 @@ class CommunicationTests(unittest.TestCase):
 
     def test_voice_booking_digit_selects_localized_speech_and_voice(self) -> None:
         choices = (
-            ("1", "en", "en-IN", "Google.en-IN-Chirp3-HD-Aoede", "experimental_conversations"),
-            ("2", "hi", "hi-IN", "Google.hi-IN-Chirp3-HD-Aoede", "experimental_conversations"),
-            ("3", "gu", "gu-IN", "Google.gu-IN-Chirp3-HD-Aoede", None),
+            ("1", "en", "en-IN", "Google.en-IN-Chirp3-HD-Aoede"),
+            ("2", "hi", "hi-IN", "Google.hi-IN-Chirp3-HD-Aoede"),
+            ("3", "gu", "gu-IN", "Google.gu-IN-Chirp3-HD-Aoede"),
         )
-        for digit, language, locale, voice, speech_model in choices:
+        for digit, language, locale, voice in choices:
             with self.subTest(language=language):
                 session_id = uuid4()
                 state = {
@@ -1207,11 +1208,11 @@ class CommunicationTests(unittest.TestCase):
                 self.assertIsNotNone(gather)
                 assert gather is not None
                 self.assertEqual(gather.get("language"), locale)
-                self.assertEqual(gather.get("speechModel"), speech_model)
+                self.assertIsNone(gather.get("speechModel"))
                 self.assertEqual(gather.get("input"), "dtmf speech")
                 self.assertEqual(gather.get("numDigits"), "1")
-                self.assertEqual(gather.get("speechTimeout"), "5")
-                self.assertEqual(gather.get("timeout"), "10")
+                self.assertEqual(gather.get("speechTimeout"), "auto")
+                self.assertEqual(gather.get("timeout"), "20")
                 self.assertIn(voice_booking.VOICE_SPEECH_HINTS[language][0], gather.get("hints", ""))
                 say = gather.find("Say")
                 self.assertIsNotNone(say)
