@@ -434,7 +434,55 @@ class CommunicationTests(unittest.TestCase):
         self.assertEqual(post.call_args.args[0], "https://api.groq.com/openai/v1/chat/completions")
         self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer groq-test-key")
         self.assertEqual(post.call_args.kwargs["json"]["model"], "openai/gpt-oss-20b")
-        self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
+        response_format = post.call_args.kwargs["json"]["response_format"]
+        self.assertEqual(response_format["type"], "json_schema")
+        self.assertTrue(response_format["json_schema"]["strict"])
+        self.assertEqual(
+            response_format["json_schema"]["schema"]["required"],
+            ["doctor_name", "speciality", "appointment_date", "slot_choice", "confirmation"],
+        )
+
+    def test_groq_invalid_date_reports_field_without_logging_output(self) -> None:
+        response = SimpleNamespace(
+            is_error=False,
+            json=lambda: {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "doctor_name": None,
+                                    "speciality": None,
+                                    "appointment_date": "tomorrow",
+                                    "slot_choice": None,
+                                    "confirmation": "unclear",
+                                }
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+        with (
+            patch.object(
+                communications,
+                "get_settings",
+                return_value=SimpleNamespace(
+                    voice_parser_provider="groq",
+                    groq_api_key="not-printed",
+                    groq_model="openai/gpt-oss-20b",
+                ),
+            ),
+            patch.object(communications.httpx, "post", return_value=response),
+            self.assertLogs("app.services.communications", level="WARNING") as logs,
+            self.assertRaises(APIError) as error,
+        ):
+            communications.parse_voice_utterance("synthetic private speech")
+
+        self.assertEqual(error.exception.detail["code"], "VOICE_RESPONSE_INVALID")
+        self.assertIn("fields=appointment_date", logs.output[0])
+        self.assertNotIn("tomorrow", logs.output[0])
+        self.assertNotIn("synthetic private speech", logs.output[0])
 
     def test_mistral_http_failure_logs_status_without_response_body(self) -> None:
         response = SimpleNamespace(is_error=True, status_code=401)

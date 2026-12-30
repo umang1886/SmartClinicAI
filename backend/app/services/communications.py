@@ -18,6 +18,29 @@ from app.services.laboratory import mask_phone
 
 logger = logging.getLogger(__name__)
 
+_GROQ_VOICE_INTENT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "doctor_name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "speciality": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "appointment_date": {
+            "anyOf": [
+                {"type": "string", "description": "Explicit date in YYYY-MM-DD format"},
+                {"type": "null"},
+            ],
+        },
+        "slot_choice": {
+            "anyOf": [
+                {"type": "integer", "enum": [1, 2, 3]},
+                {"type": "null"},
+            ],
+        },
+        "confirmation": {"type": "string", "enum": ["yes", "no", "unclear"]},
+    },
+    "required": ["doctor_name", "speciality", "appointment_date", "slot_choice", "confirmation"],
+    "additionalProperties": False,
+}
+
 
 def public_webhook_url(path: str) -> str:
     settings = get_settings()
@@ -218,6 +241,16 @@ def parse_voice_utterance(utterance: str, language: str = "en") -> VoiceUtteranc
         "speciality, date, or slot_choice. Set slot_choice to 1, 2, or 3 only when the caller clearly "
         "chooses that numbered option. Transcript: " + utterance[:1000]
     )
+    response_format: dict[str, object] = {"type": "json_object"}
+    if provider == "groq":
+        response_format = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "voice_utterance_intent",
+                "strict": True,
+                "schema": _GROQ_VOICE_INTENT_SCHEMA,
+            },
+        }
     try:
         response = httpx.post(
             endpoint,
@@ -234,7 +267,7 @@ def parse_voice_utterance(utterance: str, language: str = "en") -> VoiceUtteranc
                     },
                     {"role": "user", "content": prompt},
                 ],
-                "response_format": {"type": "json_object"},
+                "response_format": response_format,
                 "temperature": 0,
             },
             timeout=httpx.Timeout(30, connect=10),
@@ -249,5 +282,22 @@ def parse_voice_utterance(utterance: str, language: str = "en") -> VoiceUtteranc
         content = response.json()["choices"][0]["message"]["content"]
         result = VoiceUtteranceIntent.model_validate(json.loads(content))
     except (ValueError, KeyError, IndexError, TypeError, ValidationError) as error:
+        invalid_fields = (
+            sorted(
+                {
+                    str(issue["loc"][0])
+                    for issue in error.errors(include_input=False)
+                    if issue["loc"]
+                }
+            )
+            if isinstance(error, ValidationError)
+            else []
+        )
+        logger.warning(
+            "%s voice parser response invalid: error_type=%s fields=%s",
+            provider_name,
+            type(error).__name__,
+            ",".join(invalid_fields) or "unknown",
+        )
         raise APIError(502, "VOICE_RESPONSE_INVALID", "The voice response could not be safely interpreted.") from error
     return result
