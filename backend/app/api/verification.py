@@ -20,7 +20,12 @@ from app.schemas.laboratory import (
     VisitPurpose,
 )
 from app.schemas.pharmacy import PharmacyPrescriptionItem, PharmacyVerificationGrantResponse
-from app.services.laboratory import hash_verification_code, mask_phone, verification_code_matches
+from app.services.laboratory import (
+    derive_portal_verification_code,
+    hash_verification_code,
+    mask_phone,
+    verification_code_matches,
+)
 from app.services.notifications import deliver_verification_otp
 
 router = APIRouter(prefix="/verification", tags=["verification"])
@@ -102,8 +107,18 @@ def request_lab_verification(
     settings = get_settings()
     if not settings.supabase_service_role_key:
         raise APIError(503, "OTP_UNAVAILABLE", "Verification is not configured.")
-    if settings.verification_otp_channel not in {"sms", "whatsapp"}:
-        raise APIError(503, "VERIFICATION_OTP_CHANNEL_INVALID", "Set VERIFICATION_OTP_CHANNEL to sms or whatsapp.")
+    if settings.verification_otp_channel not in {"sms", "whatsapp", "terminal", "patient_portal"}:
+        raise APIError(
+            503,
+            "VERIFICATION_OTP_CHANNEL_INVALID",
+            "Set VERIFICATION_OTP_CHANNEL to patient_portal, sms, whatsapp, or terminal.",
+        )
+    if settings.verification_otp_channel == "terminal" and settings.app_env not in {"development", "test"}:
+        raise APIError(
+            503,
+            "TERMINAL_OTP_DISABLED",
+            "Terminal verification codes are disabled outside development and test.",
+        )
     patient = _patient_and_phone(db, payload.patient_code)
     if settings.verification_otp_channel == "whatsapp" and not patient.get("consent_whatsapp"):
         raise APIError(
@@ -134,7 +149,10 @@ def request_lab_verification(
             raise APIError(429, "OTP_RESEND_TOO_SOON", f"Request another code in {seconds_left} seconds.")
 
     challenge_id = uuid4()
-    code = f"{secrets.randbelow(1_000_000):06d}"
+    if settings.verification_otp_channel == "patient_portal":
+        code = derive_portal_verification_code(challenge_id, settings.supabase_service_role_key)
+    else:
+        code = f"{secrets.randbelow(1_000_000):06d}"
     code_hash = hash_verification_code(challenge_id, code, settings.supabase_service_role_key)
     db.execute(
         text(

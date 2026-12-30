@@ -1,5 +1,6 @@
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -14,11 +15,12 @@ from app.api.laboratory import (
     list_recent_lab_reports,
     update_lab_order_status,
 )
-from app.api.patient import get_patient_report_download_url
+from app.api.patient import get_patient_report_download_url, list_patient_verification_codes
 from app.core.errors import APIError
 from app.schemas.auth import AuthProfile
 from app.schemas.laboratory import LabOrderStatusUpdate, VerificationRequest
 from app.services.laboratory import (
+    derive_portal_verification_code,
     hash_verification_code,
     mask_phone,
     validate_lab_report_pdf,
@@ -51,6 +53,18 @@ class RowsResult:
 
     def all(self) -> list[dict[str, object]]:
         return self.rows
+
+
+class PatientVerificationCodeSession:
+    def __init__(self, rows: list[dict[str, object]]) -> None:
+        self.rows = rows
+        self.query = ""
+        self.parameters: object = None
+
+    def execute(self, statement: object, parameters: object) -> RowsResult:
+        self.query = str(statement)
+        self.parameters = parameters
+        return RowsResult(self.rows)
 
 
 class GrantSession:
@@ -202,6 +216,51 @@ class LaboratoryTests(unittest.TestCase):
         self.assertTrue(verification_code_matches(challenge_id, code, pepper, digest))
         self.assertFalse(verification_code_matches(other_challenge_id, code, pepper, digest))
         self.assertFalse(verification_code_matches(challenge_id, "999999", pepper, digest))
+
+    def test_portal_code_is_reproducible_without_storing_plaintext(self) -> None:
+        challenge_id = uuid4()
+        pepper = "test-pepper"
+
+        code = derive_portal_verification_code(challenge_id, pepper)
+        digest = hash_verification_code(challenge_id, code, pepper)
+
+        self.assertRegex(code, r"^\d{6}$")
+        self.assertEqual(code, derive_portal_verification_code(challenge_id, pepper))
+        self.assertTrue(verification_code_matches(challenge_id, code, pepper, digest))
+
+    def test_patient_portal_only_lists_codes_for_authenticated_patient(self) -> None:
+        patient_id = uuid4()
+        challenge_id = uuid4()
+        pepper = "service-role-test-key"
+        expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+        db = PatientVerificationCodeSession(
+            [{"id": challenge_id, "purpose": "lab", "expires_at": expires_at}],
+        )
+        profile = AuthProfile(
+            id=uuid4(),
+            role="patient",
+            full_name="Patient",
+            email="patient@example.com",
+            is_active=True,
+            patient_id=patient_id,
+        )
+
+        with patch(
+            "app.api.patient.get_settings",
+            return_value=SimpleNamespace(
+                supabase_service_role_key=pepper,
+                verification_otp_channel="patient_portal",
+            ),
+        ):
+            codes = list_patient_verification_codes(profile, db)  # type: ignore[arg-type]
+
+        self.assertIn("where patient_id = :patient_id", db.query)
+        self.assertEqual(db.parameters, {"patient_id": patient_id})
+        self.assertEqual(len(codes), 1)
+        self.assertEqual(codes[0].id, challenge_id)
+        self.assertEqual(codes[0].purpose, "lab")
+        self.assertEqual(codes[0].code, derive_portal_verification_code(challenge_id, pepper))
+        self.assertEqual(codes[0].expires_at, expires_at)
 
     def test_phone_mask_keeps_only_country_prefix_and_last_four_digits(self) -> None:
         self.assertEqual(mask_phone("+919876543210"), "+91******3210")

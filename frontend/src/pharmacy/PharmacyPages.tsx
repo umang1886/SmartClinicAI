@@ -101,7 +101,7 @@ type StockMovement = {
 }
 type VerificationChallenge = {
   masked_phone: string
-  delivery_channel: 'sms' | 'whatsapp'
+  delivery_channel: 'sms' | 'whatsapp' | 'terminal' | 'patient_portal'
   expires_in_seconds: number
   resend_after_seconds: number
 }
@@ -208,8 +208,13 @@ export function PharmacyDispensingPage() {
         body: { patient_code: patientCode.trim().toUpperCase(), purpose: 'pharmacy' },
       })
       setChallenge(result)
-      const channel = result.delivery_channel === 'sms' ? 'SMS' : 'WhatsApp'
-      setMessage(`Verification code sent to ${result.masked_phone} by ${channel}. It expires in five minutes.`)
+      setMessage(
+        result.delivery_channel === 'patient_portal'
+          ? 'Verification code is available in the patient portal. Ask the patient to open their dashboard; it expires in five minutes.'
+          : result.delivery_channel === 'terminal'
+          ? 'Verification code printed in the backend terminal. Enter that code here; it expires in five minutes.'
+          : `Verification code sent to ${result.masked_phone} by ${result.delivery_channel === 'sms' ? 'SMS' : 'WhatsApp'}. It expires in five minutes.`,
+      )
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not request a verification code.')
     } finally {
@@ -273,7 +278,7 @@ export function PharmacyDispensingPage() {
             <Button disabled={loading || otp.length !== 6} type="submit">{loading ? 'Verifying…' : 'Verify and open prescription'}</Button>
           </form>
         ) : null}
-        {challenge ? <p className="pharmacy-muted">Code sent to {challenge.masked_phone} by {challenge.delivery_channel === 'sms' ? 'SMS' : 'WhatsApp'}; expires in five minutes. Resend is limited to once per 60 seconds.</p> : null}
+        {challenge ? <p className="pharmacy-muted">{challenge.delivery_channel === 'patient_portal' ? 'Code available in the patient portal' : challenge.delivery_channel === 'terminal' ? 'Code printed in the backend terminal' : `Code sent to ${challenge.masked_phone} by ${challenge.delivery_channel === 'sms' ? 'SMS' : 'WhatsApp'}`}; expires in five minutes. Resend is limited to once per 60 seconds.</p> : null}
         {message ? <p className="auth-alert auth-alert--success" role="status">{message}</p> : null}
         {error ? <p className="auth-alert auth-alert--error" role="alert">{error}</p> : null}
       </section>

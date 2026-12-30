@@ -78,7 +78,7 @@ SUPABASE_URL=
 SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
 SMS_PROVIDER=mock
-VERIFICATION_OTP_CHANNEL=whatsapp
+VERIFICATION_OTP_CHANNEL=patient_portal
 WHATSAPP_PROVIDER=mock
 VOICE_PROVIDER=mock
 PUBLIC_API_URL=
@@ -146,7 +146,7 @@ Each phase has tasks, a prompt and a check. Do not move on until the check passe
 ### Phase 6: Laboratory panel
 - Visit OTP and grants, test selection, statuses, PDF upload, charges, patient report view, mock notification.
 - **Check:** no access without OTP; a wrong or expired OTP fails; the report is linked to the right visit; patient B cannot open patient A's file.
-- In local development/test, mock delivery writes only a masked number to the notification record and prints the OTP to the API console; the code is never returned by the API or stored as plaintext. Choose `VERIFICATION_OTP_CHANNEL=whatsapp` with `WHATSAPP_PROVIDER=twilio`, `TWILIO_WHATSAPP_NUMBER`, and an approved `TWILIO_WHATSAPP_VERIFICATION_TEMPLATE_SID`, or choose `VERIFICATION_OTP_CHANNEL=sms` with `SMS_PROVIDER=twilio` and an SMS-capable `TWILIO_SMS_NUMBER`. Both Twilio channels use `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`. WhatsApp requires patient consent and an approved Authentication template; Sandbox recipients must have joined the Sandbox. SMS to Indian numbers may require DLT registration, and Twilio trial accounts may restrict recipients to verified numbers. Failed Twilio sends return an error instead of logging the code. Patient registration and password-reset OTPs remain managed by Supabase Auth. Configure `SUPABASE_SERVICE_ROLE_KEY` only in the backend environment and apply the private report-storage migration before testing uploads.
+- By default, `VERIFICATION_OTP_CHANNEL=patient_portal` makes active lab/pharmacy codes appear only in the authenticated patient's portal; staff still has to enter the code to open the visit. The code is derived from the challenge ID and server secret, not stored or sent to a phone. Patients must have an account linked to their patient record and be signed in. For local development/test only, `VERIFICATION_OTP_CHANNEL=terminal` prints visit OTPs in the backend terminal; this mode is disabled outside development/test and must never be enabled in Railway production. Alternatively, choose `VERIFICATION_OTP_CHANNEL=whatsapp` with `WHATSAPP_PROVIDER=twilio`, `TWILIO_WHATSAPP_NUMBER`, and an approved `TWILIO_WHATSAPP_VERIFICATION_TEMPLATE_SID`, or `VERIFICATION_OTP_CHANNEL=sms` with `SMS_PROVIDER=twilio` and an SMS-capable `TWILIO_SMS_NUMBER`. Both Twilio channels use `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`. WhatsApp requires patient consent and an approved Authentication template; Sandbox recipients must have joined the Sandbox. SMS to Indian numbers may require DLT registration, and Twilio trial accounts may restrict recipients to verified numbers. Failed Twilio sends return an error instead of logging the code. Patient registration and password-reset OTPs remain managed by Supabase Auth. Configure `SUPABASE_SERVICE_ROLE_KEY` only in the backend environment and apply the private report-storage migration before testing uploads.
 
 ### Phase 7: Pharmacy panel
 - Verification, dispensing with FEFO, inventory, batches, suppliers, purchases, returns, wastage, alerts, history.

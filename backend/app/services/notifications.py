@@ -25,6 +25,17 @@ def deliver_verification_otp(
 ) -> None:
     settings = get_settings()
     masked_phone = mask_phone(phone)
+    if settings.verification_otp_channel == "patient_portal":
+        return
+    if settings.verification_otp_channel == "terminal":
+        if settings.app_env not in {"development", "test"}:
+            raise APIError(
+                503,
+                "TERMINAL_OTP_DISABLED",
+                "Terminal verification codes are disabled outside development and test.",
+            )
+        logger.warning("Terminal %s verification OTP to %s: code %s", purpose, masked_phone, code)
+        return
     if settings.verification_otp_channel == "sms":
         if settings.sms_provider == "mock":
             if settings.app_env not in {"development", "test"}:
@@ -72,7 +83,11 @@ def deliver_verification_otp(
             raise APIError(503, "WHATSAPP_PROVIDER_INVALID", "Configure WHATSAPP_PROVIDER as mock or twilio.")
         channel = "whatsapp"
     else:
-        raise APIError(503, "VERIFICATION_OTP_CHANNEL_INVALID", "Set VERIFICATION_OTP_CHANNEL to sms or whatsapp.")
+        raise APIError(
+            503,
+            "VERIFICATION_OTP_CHANNEL_INVALID",
+            "Set VERIFICATION_OTP_CHANNEL to sms, whatsapp, or terminal.",
+        )
     db.execute(
         text(
             """

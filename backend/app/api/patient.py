@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from pydantic import ValidationError
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.errors import APIError
 from app.core.security import AuthProfile, require_role
@@ -22,10 +23,11 @@ from app.schemas.appointments import (
     PatientProfile,
     PatientProfileUpdate,
 )
-from app.schemas.laboratory import PatientReport, SignedReportURL
+from app.schemas.laboratory import PatientReport, PatientVisitVerificationCode, SignedReportURL
 from app.services.appointments import appointment_conflict, available_slots, slot_availability, validate_slot
 from app.services.ai_reports import build_report_explanation, extract_sanitized_report_text
 from app.services.gemini import configured_gemini_model, explain_sanitized_report
+from app.services.laboratory import derive_portal_verification_code
 from app.services.notifications import schedule_appointment_notifications
 from app.services.storage import SIGNED_URL_TTL_SECONDS, create_signed_url, download_report_pdf
 
@@ -51,6 +53,42 @@ def get_patient_profile(profile: patient_profile, db: database_session) -> Patie
     if result is None:
         raise APIError(403, "PROFILE_INCOMPLETE", "Complete account verification before continuing.")
     return PatientProfile.model_validate(dict(result))
+
+
+@router.get("/me/verification-codes", response_model=list[PatientVisitVerificationCode])
+def list_patient_verification_codes(
+    profile: patient_profile,
+    db: database_session,
+) -> list[PatientVisitVerificationCode]:
+    if profile.patient_id is None:
+        raise APIError(403, "PROFILE_INCOMPLETE", "Complete account verification before continuing.")
+    settings = get_settings()
+    if not settings.supabase_service_role_key:
+        raise APIError(503, "OTP_UNAVAILABLE", "Verification is not configured.")
+    if settings.verification_otp_channel != "patient_portal":
+        return []
+    rows = db.execute(
+        text(
+            """
+            select id, purpose, expires_at
+            from public.otp_challenges
+            where patient_id = :patient_id
+              and consumed_at is null
+              and expires_at > now()
+            order by created_at desc
+            """
+        ),
+        {"patient_id": profile.patient_id},
+    ).mappings().all()
+    return [
+        PatientVisitVerificationCode(
+            id=row["id"],
+            purpose=row["purpose"],
+            code=derive_portal_verification_code(row["id"], settings.supabase_service_role_key),
+            expires_at=row["expires_at"],
+        )
+        for row in rows
+    ]
 
 
 @router.get("/me/reports", response_model=list[PatientReport])

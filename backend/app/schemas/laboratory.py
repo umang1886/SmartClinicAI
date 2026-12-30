@@ -40,9 +40,16 @@ class VerificationConfirm(BaseModel):
 
 class VerificationChallengeResponse(BaseModel):
     masked_phone: str
-    delivery_channel: Literal["sms", "whatsapp"]
+    delivery_channel: Literal["sms", "whatsapp", "terminal", "patient_portal"]
     expires_in_seconds: int
     resend_after_seconds: int
+
+
+class PatientVisitVerificationCode(BaseModel):
+    id: UUID
+    purpose: VisitPurpose
+    code: str = Field(pattern=r"^\d{6}$")
+    expires_at: datetime
 
 
 class VerifiedOrderItem(BaseModel):

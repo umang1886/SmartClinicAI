@@ -92,7 +92,7 @@ The role dropdown is a convenience check. **Real security is that every API read
 | Inventory | no | no | medicine names | no | write |
 
 ### 4.4 Visit OTP (laboratory and pharmacy)
-- `POST /verification/request {patient_code, purpose}` sends a 6-digit code by the configured visit-OTP channel (`VERIFICATION_OTP_CHANNEL=sms` or `whatsapp`). WhatsApp requires patient consent; show the number masked.
+- `POST /verification/request {patient_code, purpose}` creates a 6-digit code by the configured visit-OTP channel. The default `patient_portal` mode displays it only to the authenticated patient; `sms` and `whatsapp` are optional provider channels, and `terminal` is development/test-only. WhatsApp requires patient consent.
 - Store only a hash. Expires in 5 minutes, maximum 5 attempts, resend after 60 seconds.
 - Success creates a `verification_grant` for that staff user, visit and purpose, valid 30 minutes.
 - Every lab and pharmacy visit endpoint requires a valid grant.

@@ -58,6 +58,12 @@ type PatientReport = {
 }
 
 type SignedReportURL = { url: string; expires_in_seconds: number }
+type PatientVisitVerificationCode = {
+  id: string
+  purpose: 'lab' | 'pharmacy'
+  code: string
+  expires_at: string
+}
 type LabTestExplanation = {
   name: string
   value: string
@@ -113,6 +119,39 @@ function statusLabel(status: PatientAppointment['status']) {
 
 export function PatientHomePage() {
   const { profile } = useAuth()
+  const [verificationCodes, setVerificationCodes] = useState<PatientVisitVerificationCode[]>([])
+  const [verificationError, setVerificationError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    let requestInFlight = false
+    const loadVerificationCodes = async () => {
+      if (requestInFlight) return
+      requestInFlight = true
+      try {
+        const codes = await authenticatedApiRequest<PatientVisitVerificationCode[]>('/me/verification-codes')
+        if (active) {
+          setVerificationCodes(codes)
+          setVerificationError('')
+        }
+      } catch (requestError) {
+        if (active) {
+          setVerificationError(
+            requestError instanceof Error ? requestError.message : 'Could not load visit verification codes.',
+          )
+        }
+      } finally {
+        requestInFlight = false
+      }
+    }
+
+    void loadVerificationCodes()
+    const refreshTimer = window.setInterval(() => void loadVerificationCodes(), 5000)
+    return () => {
+      active = false
+      window.clearInterval(refreshTimer)
+    }
+  }, [])
 
   return (
     <div className="patient-page-grid">
@@ -132,6 +171,20 @@ export function PatientHomePage() {
           <p>Your permanent Patient ID is shown at the top of this portal. Use it when you visit the clinic.</p>
           <Link className="patient-inline-link" to="/patient/profile">Review your profile</Link>
         </div>
+      </section>
+      <section aria-live="polite" className="panel patient-home-panel">
+        <p className="eyebrow">LAB / PHARMACY</p>
+        <h2>Visit verification code</h2>
+        <p>When clinic staff requests a code, it appears here for five minutes. Share it only with the staff member assisting you.</p>
+        {verificationError ? <p className="auth-alert auth-alert--error" role="alert">{verificationError}</p> : null}
+        {verificationCodes.length === 0 && !verificationError ? <p>No active code request. This panel refreshes automatically.</p> : null}
+        {verificationCodes.map((item) => (
+          <div className="patient-verification-code" key={item.id}>
+            <span>{item.purpose === 'lab' ? 'Laboratory' : 'Pharmacy'}</span>
+            <strong className="patient-verification-code__value">{item.code}</strong>
+            <span>Expires {formatAppointmentTime(item.expires_at)}</span>
+          </div>
+        ))}
       </section>
     </div>
   )

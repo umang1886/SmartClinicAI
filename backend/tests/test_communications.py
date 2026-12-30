@@ -21,6 +21,7 @@ from app.schemas.auth import AuthProfile
 from app.schemas.communications import VoiceUtteranceIntent
 from app.schemas.laboratory import VerificationRequest
 from app.services import communications, jobs, notifications, voice_booking
+from app.services.laboratory import derive_portal_verification_code, hash_verification_code
 
 
 class Result:
@@ -370,6 +371,56 @@ class CommunicationTests(unittest.TestCase):
         self.assertEqual(payload["provider_message_id"], "SM456")
         self.assertNotIn("654321", str(payload))
 
+    def test_terminal_otp_is_logged_only_in_development_and_not_recorded_as_a_message(self) -> None:
+        db = RecordingSession()
+        with (
+            patch.object(
+                notifications,
+                "get_settings",
+                return_value=SimpleNamespace(
+                    verification_otp_channel="terminal",
+                    app_env="development",
+                ),
+            ),
+            self.assertLogs("app.services.notifications", level="WARNING") as logs,
+        ):
+            notifications.deliver_verification_otp(
+                db,  # type: ignore[arg-type]
+                uuid4(),
+                "+919876543210",
+                "654321",
+                "lab",
+            )
+
+        self.assertIn("Terminal lab verification OTP", logs.output[0])
+        self.assertIn("code 654321", logs.output[0])
+        self.assertNotIn("+919876543210", logs.output[0])
+        self.assertEqual(db.statements, [])
+
+    def test_terminal_otp_is_rejected_in_production(self) -> None:
+        db = RecordingSession()
+        with (
+            patch.object(
+                notifications,
+                "get_settings",
+                return_value=SimpleNamespace(
+                    verification_otp_channel="terminal",
+                    app_env="production",
+                ),
+            ),
+            self.assertRaises(APIError) as error,
+        ):
+            notifications.deliver_verification_otp(
+                db,  # type: ignore[arg-type]
+                uuid4(),
+                "+919876543210",
+                "654321",
+                "pharmacy",
+            )
+
+        self.assertEqual(error.exception.detail["code"], "TERMINAL_OTP_DISABLED")
+        self.assertEqual(db.statements, [])
+
     def test_visit_otp_requires_patient_whatsapp_consent(self) -> None:
         profile = AuthProfile(
             id=uuid4(),
@@ -437,6 +488,80 @@ class CommunicationTests(unittest.TestCase):
 
         self.assertEqual(result.delivery_channel, "sms")
         deliver.assert_called_once()
+
+    def test_terminal_otp_channel_returns_terminal_delivery_label(self) -> None:
+        profile = AuthProfile(
+            id=uuid4(),
+            role="lab_staff",
+            full_name="Lab Staff",
+            email="lab@example.com",
+            is_active=True,
+        )
+        patient_id = uuid4()
+        db = RecordingSession()
+        with (
+            patch(
+                "app.api.verification.get_settings",
+                return_value=SimpleNamespace(
+                    supabase_service_role_key="test-key",
+                    verification_otp_channel="terminal",
+                    app_env="development",
+                ),
+            ),
+            patch(
+                "app.api.verification._patient_and_phone",
+                return_value={"id": patient_id, "phone": "+919876543210", "consent_whatsapp": False},
+            ),
+            patch("app.api.verification._active_visit", return_value={"id": uuid4(), "visit_code": "VIS-2026-00001"}),
+            patch("app.api.verification.deliver_verification_otp") as deliver,
+        ):
+            result = request_lab_verification(
+                VerificationRequest(patient_code="SC-2026-00124", purpose="lab"),
+                profile,
+                db,  # type: ignore[arg-type]
+            )
+
+        self.assertEqual(result.delivery_channel, "terminal")
+        deliver.assert_called_once()
+
+    def test_patient_portal_channel_creates_authenticated_portal_code(self) -> None:
+        profile = AuthProfile(
+            id=uuid4(),
+            role="lab_staff",
+            full_name="Lab Staff",
+            email="lab@example.com",
+            is_active=True,
+        )
+        patient_id = uuid4()
+        db = RecordingSession()
+        pepper = "service-role-test-key"
+        with (
+            patch(
+                "app.api.verification.get_settings",
+                return_value=SimpleNamespace(
+                    supabase_service_role_key=pepper,
+                    verification_otp_channel="patient_portal",
+                    app_env="production",
+                ),
+            ),
+            patch(
+                "app.api.verification._patient_and_phone",
+                return_value={"id": patient_id, "phone": "+919876543210", "consent_whatsapp": False},
+            ),
+            patch("app.api.verification._active_visit", return_value={"id": uuid4(), "visit_code": "VIS-2026-00001"}),
+            patch("app.api.verification.deliver_verification_otp") as deliver,
+        ):
+            result = request_lab_verification(
+                VerificationRequest(patient_code="SC-2026-00124", purpose="lab"),
+                profile,
+                db,  # type: ignore[arg-type]
+            )
+
+        challenge = db.parameters[1]
+        self.assertEqual(result.delivery_channel, "patient_portal")
+        code = derive_portal_verification_code(challenge["id"], pepper)
+        self.assertEqual(challenge["code_hash"], hash_verification_code(challenge["id"], code, pepper))
+        self.assertEqual(deliver.call_args.args[3], code)
 
     def test_twilio_sms_uses_configured_sms_sender(self) -> None:
         with (

@@ -325,6 +325,9 @@ h1, h2, h3, p { margin: 0; }
 .patient-home-panel h2, .patient-detail-panel h2, .patient-page-heading h2 { font-size: 15px; font-weight: 600; }
 .patient-home-panel > p:not(.eyebrow), .patient-detail-panel > div > p:not(.eyebrow) { max-width: 570px; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .patient-home-panel .button { justify-self: start; margin-top: 3px; text-decoration: none; }
+.patient-verification-code { display: grid; justify-items: start; gap: 5px; padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
+.patient-verification-code > span { color: var(--muted); font-size: 11px; }
+.patient-verification-code__value { color: var(--primary); font-size: 24px; letter-spacing: 0.18em; }
 .patient-detail-panel { grid-template-columns: 36px 1fr; }
 .patient-detail-panel__icon { display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid var(--border); border-radius: 5px; color: var(--primary); }
 .patient-inline-link { display: inline-block; margin-top: 10px; color: var(--primary); font-size: 12px; text-decoration: none; }

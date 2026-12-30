@@ -56,7 +56,7 @@ type LabWorklistItem = {
 type SignedReportURL = { url: string; expires_in_seconds: number }
 type LabChallenge = {
   masked_phone: string
-  delivery_channel: 'sms' | 'whatsapp'
+  delivery_channel: 'sms' | 'whatsapp' | 'terminal' | 'patient_portal'
   expires_in_seconds: number
   resend_after_seconds: number
 }
@@ -195,8 +195,13 @@ function useLabVisit(initialPatientCode = '', initialVisitId = '') {
         body: { patient_code: patientCode.trim().toUpperCase(), purpose: 'lab' },
       })
       setChallenge(result)
-      const channel = result.delivery_channel === 'sms' ? 'SMS' : 'WhatsApp'
-      setMessage(`Verification code sent to ${result.masked_phone} by ${channel}. It expires in five minutes.`)
+      setMessage(
+        result.delivery_channel === 'patient_portal'
+          ? 'Verification code is available in the patient portal. Ask the patient to open their dashboard; it expires in five minutes.'
+          : result.delivery_channel === 'terminal'
+          ? 'Verification code printed in the backend terminal. Enter that code here; it expires in five minutes.'
+          : `Verification code sent to ${result.masked_phone} by ${result.delivery_channel === 'sms' ? 'SMS' : 'WhatsApp'}. It expires in five minutes.`,
+      )
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not request a verification code.')
     } finally {

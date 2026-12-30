@@ -12,6 +12,12 @@ def hash_verification_code(challenge_id: UUID, code: str, pepper: str) -> str:
     return hmac.new(pepper.encode(), message, hashlib.sha256).hexdigest()
 
 
+def derive_portal_verification_code(challenge_id: UUID, pepper: str) -> str:
+    message = f"patient-portal-verification:{challenge_id}".encode()
+    digest = hmac.new(pepper.encode(), message, hashlib.sha256).digest()
+    return f"{int.from_bytes(digest[:8], 'big') % 1_000_000:06d}"
+
+
 def verification_code_matches(challenge_id: UUID, code: str, pepper: str, expected_hash: str) -> bool:
     return hmac.compare_digest(hash_verification_code(challenge_id, code, pepper), expected_hash)
 
