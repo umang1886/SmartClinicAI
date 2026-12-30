@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import unittest
+from collections.abc import Callable
 from datetime import date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -11,9 +12,14 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 from xml.etree import ElementTree as ET
 
+from fastapi import BackgroundTasks
 from sqlalchemy import text
 
-from app.api.communications import request_voice_booking_call, twilio_voice_webhook
+from app.api.communications import (
+    _dispatch_due_jobs_after_response,
+    request_voice_booking_call,
+    twilio_voice_webhook,
+)
 from app.api.communications import run_scheduled_jobs
 from app.api.verification import request_lab_verification
 from app.core.errors import APIError
@@ -180,12 +186,56 @@ class CommunicationTests(unittest.TestCase):
             self.assertLogs("app.api.communications", level="WARNING") as logs,
         ):
             response = asyncio.run(
-                twilio_voice_webhook(SimpleNamespace(), uuid4(), RecordingSession())  # type: ignore[arg-type]
+                twilio_voice_webhook(
+                    SimpleNamespace(),
+                    uuid4(),
+                    RecordingSession(),
+                    BackgroundTasks(),
+                )  # type: ignore[arg-type]
             )
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("type=speech present=True confidence=0.91", logs.output[0])
         self.assertNotIn(transcript, logs.output[0])
+
+    def test_twilio_voice_webhook_schedules_job_dispatch_after_booking(self) -> None:
+        background_tasks = BackgroundTasks()
+
+        def booked_turn(
+            db: object,
+            call_id: UUID,
+            speech: str,
+            action_url: str,
+            *,
+            on_appointment_booked: Callable[[], None] | None = None,
+        ) -> str:
+            assert on_appointment_booked is not None
+            on_appointment_booked()
+            return "<Response/>"
+
+        with (
+            patch(
+                "app.api.communications._twilio_form",
+                new=AsyncMock(return_value={"Digits": "1"}),
+            ),
+            patch(
+                "app.api.communications.public_webhook_url",
+                return_value="https://clinic.example/api/v1/webhooks/twilio/voice",
+            ),
+            patch("app.api.communications.handle_booking_voice_turn", side_effect=booked_turn),
+        ):
+            response = asyncio.run(
+                twilio_voice_webhook(
+                    SimpleNamespace(),
+                    uuid4(),
+                    RecordingSession(),
+                    background_tasks,
+                )  # type: ignore[arg-type]
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(background_tasks.tasks), 1)
+        self.assertIs(background_tasks.tasks[0].func, _dispatch_due_jobs_after_response)
 
     def test_mock_whatsapp_does_not_log_message_or_full_phone(self) -> None:
         with (
@@ -1413,6 +1463,7 @@ class CommunicationTests(unittest.TestCase):
 
     def test_voice_booking_creates_appointment_after_explicit_yes(self) -> None:
         session_id = uuid4()
+        callback_calls: list[None] = []
         state = {
             "kind": "booking",
             "language": "en",
@@ -1429,6 +1480,7 @@ class CommunicationTests(unittest.TestCase):
                 "status": "in_progress",
                 "session_data": state,
                 "consent_calls": True,
+                "consent_whatsapp": True,
             }
         )
         with (
@@ -1445,10 +1497,15 @@ class CommunicationTests(unittest.TestCase):
             patch.object(voice_booking, "schedule_appointment_notifications") as schedule_notifications,
         ):
             twiml = voice_booking.handle_booking_voice_turn(
-                db, session_id, "1", "https://clinic.example/voice"
+                db,
+                session_id,
+                "1",
+                "https://clinic.example/voice",
+                on_appointment_booked=lambda: callback_calls.append(None),
             )  # type: ignore[arg-type]
 
         parser.assert_not_called()
+        self.assertEqual(callback_calls, [None])
         inserts = [query for query in db.statements if "insert into public.appointments" in query]
         self.assertEqual(len(inserts), 1)
         params = db.parameters[db.statements.index(inserts[0])]

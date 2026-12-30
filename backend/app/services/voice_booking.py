@@ -1,6 +1,7 @@
 import json
 import logging
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from datetime import date, datetime
 from typing import Any, TypedDict
 from uuid import UUID
@@ -419,11 +420,13 @@ def handle_booking_voice_turn(
     session_id: UUID,
     speech: str,
     action_url: str,
+    on_appointment_booked: Callable[[], None] | None = None,
 ) -> str:
     row = db.execute(
         text(
             """
-            select call.patient_id, call.status, call.session_data, patient.consent_calls
+            select call.patient_id, call.status, call.session_data,
+                   patient.consent_calls, patient.consent_whatsapp
             from public.call_logs as call
             join public.patients as patient on patient.id = call.patient_id
             where call.id = :session_id and call.direction = 'outbound'
@@ -736,6 +739,8 @@ def handle_booking_voice_turn(
         state["appointment_id"] = str(appointment_id)
         _save_session(db, session_id, state, "completed")
         db.commit()
+        if row["consent_whatsapp"] and on_appointment_booked is not None:
+            on_appointment_booked()
         return _say(
             _prompt(
                 language,

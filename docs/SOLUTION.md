@@ -206,7 +206,7 @@ When a patient has WhatsApp consent, booking queues an idempotent confirmation i
 
 Twilio Sandbox uses its approved Appointment Reminder template. Its variables carry the date and time, patient name, and doctor name. Only recipients who have joined the Sandbox can receive messages; use an approved account template and sender for production. The patient must have separately opted into WhatsApp notifications.
 
-The notification jobs live in `jobs` and are dispatched by `POST /api/v1/internal/jobs/run` with `X-Jobs-Secret` from an external cron. Run the cron at least once per minute for near-immediate confirmations. Idempotency keys prevent duplicate queueing. If a provider request times out after accepting a message, reconcile its delivery status with the provider before manually retrying.
+The notification jobs live in `jobs`. Voice bookings trigger a post-response background dispatch for the confirmation; `POST /api/v1/internal/jobs/run` with `X-Jobs-Secret` from an external cron remains required for reminders and other queued notifications. Run the cron at least once per minute. Idempotency keys and row locks prevent duplicate sends when the background dispatch and cron overlap. If a provider request times out after accepting a message, reconcile its delivery status with the provider before manually retrying.
 
 ### 7.4 Follow-up reminders
 A job is created for one day before `follow_up_date` and sent between 9 AM and 8 PM IST. If the patient has call consent, use an automated call; on no answer, retry once after 30 minutes, then use WhatsApp only if separately consented. If call consent is absent, use WhatsApp only when allowed.

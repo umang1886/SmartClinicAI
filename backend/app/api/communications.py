@@ -4,12 +4,12 @@ import hmac
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request, Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import get_db, get_engine
 from app.core.errors import APIError
 from app.core.security import AuthProfile, require_role
 from app.schemas.communications import (
@@ -69,6 +69,17 @@ def update_communication_consents(
     return CommunicationConsentResponse(
         consent_calls=result["consent_calls"],
         consent_whatsapp=result["consent_whatsapp"],
+    )
+
+
+def _dispatch_due_jobs_after_response() -> None:
+    with Session(get_engine()) as background_db:
+        counts = run_due_jobs(background_db)
+    logger.info(
+        "Post-booking job dispatch completed: claimed=%s completed=%s failed=%s",
+        counts["claimed"],
+        counts["completed"],
+        counts["failed"],
     )
 
 
@@ -196,6 +207,7 @@ async def twilio_voice_webhook(
     request: Request,
     session_id: UUID,
     db: database_session,
+    background_tasks: BackgroundTasks,
     signature: Annotated[str | None, Header(alias="X-Twilio-Signature")] = None,
 ) -> Response:
     parameters = await _twilio_form(request, signature)
@@ -216,7 +228,16 @@ async def twilio_voice_webhook(
         confidence_score,
     )
     action_url = public_webhook_url(f"webhooks/twilio/voice?session_id={session_id}")
-    twiml = handle_booking_voice_turn(db, session_id, speech, action_url)
+    def schedule_booking_notification_dispatch() -> None:
+        background_tasks.add_task(_dispatch_due_jobs_after_response)
+
+    twiml = handle_booking_voice_turn(
+        db,
+        session_id,
+        speech,
+        action_url,
+        on_appointment_booked=schedule_booking_notification_dispatch,
+    )
     return Response(content=twiml, media_type="application/xml")
 
 
