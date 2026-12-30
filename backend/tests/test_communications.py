@@ -1,18 +1,19 @@
 import base64
+import asyncio
 import hashlib
 import hmac
 import json
 import unittest
 from datetime import date, datetime
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 from xml.etree import ElementTree as ET
 
 from sqlalchemy import text
 
-from app.api.communications import request_voice_booking_call
+from app.api.communications import request_voice_booking_call, twilio_voice_webhook
 from app.api.communications import run_scheduled_jobs
 from app.core.errors import APIError
 from app.schemas.auth import AuthProfile
@@ -160,6 +161,28 @@ class CommunicationTests(unittest.TestCase):
         ):
             self.assertTrue(communications.verify_twilio_signature(url, params, signature))
             self.assertFalse(communications.verify_twilio_signature(url, params, "invalid"))
+
+    def test_twilio_voice_input_log_shows_presence_without_transcript(self) -> None:
+        transcript = "private speech transcript"
+        with (
+            patch(
+                "app.api.communications._twilio_form",
+                new=AsyncMock(return_value={"SpeechResult": transcript, "Confidence": "0.91"}),
+            ),
+            patch(
+                "app.api.communications.public_webhook_url",
+                return_value="https://clinic.example/api/v1/webhooks/twilio/voice",
+            ),
+            patch("app.api.communications.handle_booking_voice_turn", return_value="<Response/>"),
+            self.assertLogs("app.api.communications", level="WARNING") as logs,
+        ):
+            response = asyncio.run(
+                twilio_voice_webhook(SimpleNamespace(), uuid4(), RecordingSession())  # type: ignore[arg-type]
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("type=speech present=True confidence=0.91", logs.output[0])
+        self.assertNotIn(transcript, logs.output[0])
 
     def test_mock_whatsapp_does_not_log_message_or_full_phone(self) -> None:
         with (

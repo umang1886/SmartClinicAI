@@ -209,7 +209,7 @@ async def twilio_voice_webhook(
         confidence_score = None
     if confidence_score is not None and not 0 <= confidence_score <= 1:
         confidence_score = None
-    logger.info(
+    logger.warning(
         "Twilio voice input received: type=%s present=%s confidence=%s",
         "speech" if speech_result else "dtmf" if digits else "empty",
         bool(speech),
