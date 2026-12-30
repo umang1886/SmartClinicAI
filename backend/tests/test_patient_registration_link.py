@@ -7,6 +7,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from app.api.auth import complete_registration
+from app.core.errors import APIError
 from app.schemas.auth import RegistrationCompletionRequest, SupabaseAuthUser
 
 
@@ -57,6 +58,20 @@ class WalkInRegistrationDatabase:
 
 
 class PatientRegistrationLinkTests(unittest.TestCase):
+    def test_registration_rejects_a_supabase_user_without_confirmed_phone(self) -> None:
+        payload = RegistrationCompletionRequest(
+            full_name="Test Patient",
+            email="patient@example.com",
+            dob=date(1990, 1, 1),
+            gender="prefer_not_to_say",
+        )
+        user = SupabaseAuthUser(id=uuid4(), phone="+919876543210")
+
+        with self.assertRaises(APIError) as error:
+            complete_registration(payload, user, cast(Session, None))
+
+        self.assertEqual(error.exception.detail["code"], "PHONE_UNVERIFIED")
+
     def test_existing_walk_in_patient_keeps_same_patient_code_after_signup(self) -> None:
         auth_user_id = uuid4()
         walk_in_id = uuid4()

@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -31,6 +32,7 @@ from app.schemas.auth import (
 router = APIRouter(tags=["auth"])
 WRONG_STAFF_CREDENTIALS = "Incorrect email, password or role."
 INDIA_TIME = ZoneInfo("Asia/Kolkata")
+logger = logging.getLogger(__name__)
 
 
 def _auth_headers(anon_key: str) -> dict[str, str]:
@@ -83,6 +85,12 @@ def complete_registration(
     db: Session = Depends(get_db),
 ) -> RegistrationCompletionResponse:
     if not user.phone or not user.phone_confirmed_at:
+        logger.warning(
+            "Patient registration rejected because Supabase did not return a confirmed phone "
+            "(phone_present=%s, phone_confirmed_at_present=%s).",
+            bool(user.phone),
+            bool(user.phone_confirmed_at),
+        )
         raise APIError(403, "PHONE_UNVERIFIED", "Verify your mobile number before completing registration.")
 
     now = datetime.now(INDIA_TIME)
