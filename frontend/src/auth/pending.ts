@@ -43,13 +43,17 @@ export function markRegistrationVerified() {
   sessionStorage.setItem(registrationVerifiedKey, 'true')
 }
 
+export function clearRegistrationVerified() {
+  sessionStorage.removeItem(registrationVerifiedKey)
+}
+
 export function isRegistrationVerified() {
   return sessionStorage.getItem(registrationVerifiedKey) === 'true'
 }
 
 export function clearRegistrationDraft() {
   sessionStorage.removeItem(registrationKey)
-  sessionStorage.removeItem(registrationVerifiedKey)
+  clearRegistrationVerified()
 }
 
 export function saveResetPhone(phone: string) {

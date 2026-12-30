@@ -5,6 +5,7 @@ import type { UserRole } from './AuthContext'
 import { useAuth } from './AuthContext'
 import {
   clearRegistrationDraft,
+  clearRegistrationVerified,
   clearResetPhone,
   isRegistrationVerified,
   readRegistrationDraft,
@@ -63,6 +64,12 @@ function FormSuccess({ children }: { children: ReactNode }) {
 function normalizeE164Phone(value: string) {
   const phone = value.trim().replace(/[\s()-]/g, '')
   return /^\+[1-9]\d{7,14}$/.test(phone) ? phone : null
+}
+
+function normalizeSupabasePhone(value: string) {
+  const phone = value.trim().replace(/[\s()-]/g, '')
+  const e164Phone = phone.startsWith('+') ? phone : `+${phone}`
+  return /^\+[1-9]\d{7,14}$/.test(e164Phone) ? e164Phone : null
 }
 
 export function HomePage() {
@@ -263,20 +270,42 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
     setError('')
     try {
       const auth = getSupabaseClient().auth
+      let accessToken: string
       if (!isRegistrationVerified()) {
         const form = new FormData(event.currentTarget)
         const token = String(form.get('token') ?? '').trim()
-        const { error: verifyError } = await auth.verifyOtp({ phone: draft.phone, token, type: 'sms' })
+        const { data, error: verifyError } = await auth.verifyOtp({
+          phone: draft.phone,
+          token,
+          type: 'sms',
+        })
         if (verifyError) throw verifyError
+
+        const verifiedPhone = normalizeSupabasePhone(data.user?.phone ?? '')
+        if (!data.user || verifiedPhone !== draft.phone) {
+          clearRegistrationVerified()
+          throw new Error('Supabase verified a different phone number. Check the registration number and try again.')
+        }
+        if (!data.session?.access_token) {
+          clearRegistrationVerified()
+          throw new Error('Supabase verified the code but did not return a sign-in session. Please sign in and resume registration.')
+        }
+
         markRegistrationVerified()
+        accessToken = data.session.access_token
+      } else {
+        const { data: sessionData, error: sessionError } = await auth.getSession()
+        if (sessionError) throw sessionError
+        if (!sessionData.session?.access_token) {
+          clearRegistrationVerified()
+          throw new Error('Your verified sign-in session expired. Request a new code and verify again.')
+        }
+        accessToken = sessionData.session.access_token
       }
-      const { data: sessionData, error: sessionError } = await auth.getSession()
-      if (sessionError) throw sessionError
-      if (!sessionData.session) throw new Error('Your verification session expired. Request a new code.')
 
       const result = await apiRequest<{ patient_code: string }>('/auth/complete-registration', {
         method: 'POST',
-        accessToken: sessionData.session.access_token,
+        accessToken,
         body: {
           full_name: draft.full_name,
           email: draft.email,
@@ -305,6 +334,9 @@ function RegistrationOtpForm({ draft }: { draft: RegistrationDraft }) {
           setError('The session was issued by a different Supabase project than the backend is checking. Compare the project URL in both frontend/.env.local and backend/.env, then sign in again.')
         } else if (submitError.code === 'SUPABASE_TOKEN_EXPIRED') {
           setError('Your verified session expired before registration finished. Sign in again, then resume registration.')
+        } else if (submitError.code === 'PHONE_UNVERIFIED') {
+          clearRegistrationVerified()
+          setError('Supabase did not confirm this phone. Check that the exact international-format test number and OTP are configured in the same Supabase project, then request a new code.')
         } else if (submitError.code === 'INVALID_SUPABASE_USER_RESPONSE') {
           setError('Supabase accepted your session, but the clinic server could not parse the returned account information. Please share this code with the developer: INVALID_SUPABASE_USER_RESPONSE.')
         } else if (submitError.code === 'INVALID_SUPABASE_SESSION') {
