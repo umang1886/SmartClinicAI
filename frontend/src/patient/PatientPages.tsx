@@ -563,7 +563,8 @@ export function PatientProfilePage() {
             <p>
               Automated booking calls use speech recognition and send the resulting transcript to the
               clinic's configured AI provider (Groq or Mistral) to understand your spoken choices;
-              transcripts are not saved by SmartClinic. WhatsApp is used for clinic updates and reminders.
+              transcripts are not saved by SmartClinic. WhatsApp is used for verification codes, clinic
+              updates, and reminders.
               You can withdraw either permission at any time.
             </p>
           </div>
@@ -583,7 +584,7 @@ export function PatientProfilePage() {
               onChange={(event) => void updateCommunicationConsents(profile.consent_calls, event.target.checked)}
               type="checkbox"
             />
-            <span>Allow clinic updates and reminders on WhatsApp</span>
+            <span>Allow verification codes, clinic updates, and reminders on WhatsApp</span>
           </label>
         </section>
       ) : null}

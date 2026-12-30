@@ -37,6 +37,7 @@ class Settings:
     twilio_voice_number: str | None = None
     twilio_whatsapp_number: str | None = None
     twilio_whatsapp_appointment_template_sid: str = TWILIO_WHATSAPP_SANDBOX_TEMPLATE_SID
+    twilio_whatsapp_verification_template_sid: str | None = None
     public_api_url: str | None = None
     groq_api_key: str | None = field(default=None, repr=False)
     groq_model: str | None = None
@@ -97,6 +98,9 @@ def get_settings() -> Settings:
                 TWILIO_WHATSAPP_SANDBOX_TEMPLATE_SID,
             ).strip()
             or TWILIO_WHATSAPP_SANDBOX_TEMPLATE_SID
+        ),
+        twilio_whatsapp_verification_template_sid=(
+            os.getenv("TWILIO_WHATSAPP_VERIFICATION_TEMPLATE_SID", "").strip() or None
         ),
         public_api_url=os.getenv("PUBLIC_API_URL", "").strip().rstrip("/") or None,
         groq_api_key=os.getenv("GROQ_API_KEY", "").strip() or None,

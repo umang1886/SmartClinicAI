@@ -84,6 +84,7 @@ export function ReceptionPatientsPage() {
   const [email, setEmail] = useState('')
   const [dob, setDob] = useState('')
   const [gender, setGender] = useState('prefer_not_to_say')
+  const [consentWhatsapp, setConsentWhatsapp] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -132,6 +133,7 @@ export function ReceptionPatientsPage() {
           email: email || null,
           dob: dob || null,
           gender,
+          consent_whatsapp: consentWhatsapp,
         },
       })
       setCreatedPatient(created)
@@ -142,6 +144,7 @@ export function ReceptionPatientsPage() {
       setEmail('')
       setDob('')
       setGender('prefer_not_to_say')
+      setConsentWhatsapp(false)
       setShowForm(false)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not register the walk-in patient.')
@@ -210,6 +213,10 @@ export function ReceptionPatientsPage() {
             <Input label="Date of birth (optional)" name="dob" onChange={(event) => setDob(event.target.value)} type="date" value={dob} />
             <Select label="Gender" name="gender" onChange={(event) => setGender(event.target.value)} options={genderOptions} value={gender} />
           </div>
+          <label className="patient-ai-consent__choice">
+            <input checked={consentWhatsapp} onChange={(event) => setConsentWhatsapp(event.target.checked)} type="checkbox" />
+            <span>Patient agrees to receive verification codes and clinic updates on WhatsApp</span>
+          </label>
           <div className="reception-form__actions"><Button disabled={registering} type="submit">{registering ? 'Registering…' : 'Register patient'}</Button></div>
         </form>
       ) : null}

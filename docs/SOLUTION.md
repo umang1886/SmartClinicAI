@@ -92,7 +92,7 @@ The role dropdown is a convenience check. **Real security is that every API read
 | Inventory | no | no | medicine names | no | write |
 
 ### 4.4 Visit OTP (laboratory and pharmacy)
-- `POST /verification/request {patient_code, purpose}` sends a 6-digit code to the registered mobile. Show the number masked.
+- `POST /verification/request {patient_code, purpose}` sends a 6-digit code to the registered WhatsApp number when the patient has enabled WhatsApp consent. Show the number masked.
 - Store only a hash. Expires in 5 minutes, maximum 5 attempts, resend after 60 seconds.
 - Success creates a `verification_grant` for that staff user, visit and purpose, valid 30 minutes.
 - Every lab and pharmacy visit endpoint requires a valid grant.
@@ -215,6 +215,7 @@ A job is created for one day before `follow_up_date` and sent between 9 AM and 8
 - Twilio calls to Indian numbers go out from a non-Indian number, so patients see a foreign caller ID, and carriers may block calls made without consent. A domestic voice provider may be needed later.
 - Commercial SMS in India requires DLT registration of sender and templates. Use Supabase test phone numbers in development; for production use a provider such as MSG91 through Supabase's Send SMS hook.
 - WhatsApp messages you initiate need approved templates in production. Use the Twilio sandbox in development.
+- Laboratory and pharmacy verification codes use a separate approved WhatsApp Authentication template with a Copy Code action; configure its Content SID in `TWILIO_WHATSAPP_VERIFICATION_TEMPLATE_SID` and set its displayed expiry to five minutes.
 
 ### 7.6 Provider adapters
 Every external service has an interface plus `mock` and `live` implementations, chosen by environment variable. The mock prints messages and OTPs to the server log, so the whole app works before any paid account exists. Mock mode must be impossible in production.

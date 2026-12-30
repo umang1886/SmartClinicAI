@@ -5,10 +5,11 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from app.api import reception_workflow
+from app.api import reception, reception_workflow
 from app.core.errors import APIError
 from app.core.ids import next_visit_code, next_visit_token
 from app.schemas.auth import AuthProfile
+from app.schemas.appointments import ReceptionPatientCreate
 from app.schemas.reception import DoctorScheduleUpdate, VisitCheckInRequest, VisitCheckInResponse
 from app.services.appointments import INDIA_TIME
 
@@ -32,6 +33,11 @@ class MappingResult:
         return self
 
     def one_or_none(self) -> dict[str, object] | None:
+        return self.row
+
+    def one(self) -> dict[str, object]:
+        if self.row is None:
+            raise AssertionError("Expected one result row.")
         return self.row
 
 
@@ -73,6 +79,64 @@ class CheckInSession:
 
     def rollback(self) -> None:
         self.rolled_back = True
+
+
+class WalkInPatientSession:
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+        self.parameters: list[dict[str, object]] = []
+        self.patient_id = uuid4()
+        self.committed = False
+
+    def execute(self, statement: object, parameters: dict[str, object]) -> object:
+        query = str(statement)
+        self.statements.append(query)
+        self.parameters.append(parameters)
+        if "insert into public.patients" in query:
+            return MappingResult(
+                {
+                    "id": self.patient_id,
+                    "patient_code": "SC-2026-00124",
+                    "full_name": "Test Patient",
+                    "phone": "+919876543210",
+                    "email": None,
+                    "dob": None,
+                }
+            )
+        return ScalarResult(None)
+
+    def commit(self) -> None:
+        self.committed = True
+
+    def rollback(self) -> None:
+        pass
+
+
+class WalkInConsentTests(unittest.TestCase):
+    def test_walk_in_patient_whatsapp_consent_is_persisted(self) -> None:
+        profile = AuthProfile(
+            id=uuid4(),
+            role="receptionist",
+            full_name="Receptionist",
+            email="reception@example.com",
+            is_active=True,
+        )
+        db = WalkInPatientSession()
+
+        with patch("app.api.reception.next_patient_code", return_value="SC-2026-00124"):
+            reception.create_walk_in_patient(
+                ReceptionPatientCreate(
+                    full_name="Test Patient",
+                    phone="+919876543210",
+                    consent_whatsapp=True,
+                ),
+                profile,
+                db,  # type: ignore[arg-type]
+            )
+
+        self.assertIn("consent_whatsapp", db.statements[0])
+        self.assertTrue(db.parameters[0]["consent_whatsapp"])
+        self.assertTrue(db.committed)
 
 
 class CounterSession:

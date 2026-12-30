@@ -259,7 +259,7 @@ export function RegisterPage() {
         <fieldset className="consent-fields">
           <legend>Optional communication and processing consent</legend>
           <label><input name="consent_calls" type="checkbox" /> I agree to receive appointment calls.</label>
-          <label><input name="consent_whatsapp" type="checkbox" /> I agree to receive clinic updates on WhatsApp.</label>
+          <label><input name="consent_whatsapp" type="checkbox" /> I agree to receive verification codes and clinic updates on WhatsApp.</label>
           <label><input name="consent_ai" type="checkbox" /> I agree to AI processing for lab report explanations.</label>
         </fieldset>
         {error ? <FormError>{error}</FormError> : null}

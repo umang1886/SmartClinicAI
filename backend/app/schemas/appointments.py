@@ -91,6 +91,7 @@ class ReceptionPatientCreate(BaseModel):
     email: EmailStr | None = None
     dob: date | None = None
     gender: PatientGender = "prefer_not_to_say"
+    consent_whatsapp: bool = False
 
     @field_validator("full_name")
     @classmethod

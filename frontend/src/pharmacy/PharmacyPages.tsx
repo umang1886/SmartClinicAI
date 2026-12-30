@@ -203,7 +203,7 @@ export function PharmacyDispensingPage() {
         body: { patient_code: patientCode.trim().toUpperCase(), purpose: 'pharmacy' },
       })
       setChallenge(result)
-      setMessage(`Verification code sent to ${result.masked_phone}. It expires in five minutes.`)
+      setMessage(`Verification code sent to ${result.masked_phone} on WhatsApp. It expires in five minutes.`)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not request a verification code.')
     } finally {
@@ -267,7 +267,7 @@ export function PharmacyDispensingPage() {
             <Button disabled={loading || otp.length !== 6} type="submit">{loading ? 'Verifying…' : 'Verify and open prescription'}</Button>
           </form>
         ) : null}
-        {challenge ? <p className="pharmacy-muted">Code sent to {challenge.masked_phone}; expires in five minutes. Resend is limited to once per 60 seconds.</p> : null}
+        {challenge ? <p className="pharmacy-muted">Code sent to {challenge.masked_phone} on WhatsApp; expires in five minutes. Resend is limited to once per 60 seconds.</p> : null}
         {message ? <p className="auth-alert auth-alert--success" role="status">{message}</p> : null}
         {error ? <p className="auth-alert auth-alert--error" role="alert">{error}</p> : null}
       </section>

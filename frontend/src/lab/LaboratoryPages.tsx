@@ -190,7 +190,7 @@ function useLabVisit(initialPatientCode = '', initialVisitId = '') {
         body: { patient_code: patientCode.trim().toUpperCase(), purpose: 'lab' },
       })
       setChallenge(result)
-      setMessage(`Verification code sent to ${result.masked_phone}. It expires in five minutes.`)
+      setMessage(`Verification code sent to ${result.masked_phone} on WhatsApp. It expires in five minutes.`)
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Could not request a verification code.')
     } finally {
@@ -326,7 +326,7 @@ export function LaboratoryDashboardPage() {
       </section>
       <section className="panel lab-next-step">
         <div className="lab-next-step__icon"><FlaskConical aria-hidden="true" size={18} /></div>
-        <div><h2>Start with patient verification</h2><p>Confirm the patient using their Patient ID and the OTP sent to their registered mobile before viewing visit details.</p></div>
+        <div><h2>Start with patient verification</h2><p>Confirm the patient using their Patient ID and the OTP sent to their registered WhatsApp before viewing visit details.</p></div>
         <Link aria-label="Verify patient" className="icon-button" to="/lab/verify"><ArrowRight size={18} /></Link>
       </section>
     </>

@@ -73,9 +73,9 @@ def create_walk_in_patient(
             text(
                 """
                 insert into public.patients (
-                    patient_code, full_name, phone, email, dob, gender
+                    patient_code, full_name, phone, email, dob, gender, consent_whatsapp
                 )
-                values (:patient_code, :full_name, :phone, :email, :dob, :gender)
+                values (:patient_code, :full_name, :phone, :email, :dob, :gender, :consent_whatsapp)
                 returning id, patient_code, full_name, phone, email, dob
                 """
             ),
@@ -86,6 +86,7 @@ def create_walk_in_patient(
                 "email": str(payload.email) if payload.email else None,
                 "dob": payload.dob,
                 "gender": payload.gender,
+                "consent_whatsapp": payload.consent_whatsapp,
             },
         ).mappings().one()
         db.execute(

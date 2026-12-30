@@ -35,7 +35,13 @@ GRANT_LIFETIME = timedelta(minutes=30)
 
 def _patient_and_phone(db: Session, patient_code: str) -> dict[str, object]:
     patient = db.execute(
-        text("select id, patient_code, full_name, phone from public.patients where patient_code = :patient_code"),
+        text(
+            """
+            select id, patient_code, full_name, phone, consent_whatsapp
+            from public.patients
+            where patient_code = :patient_code
+            """
+        ),
         {"patient_code": patient_code},
     ).mappings().one_or_none()
     if patient is None:
@@ -97,6 +103,12 @@ def request_lab_verification(
     if not settings.supabase_service_role_key:
         raise APIError(503, "OTP_UNAVAILABLE", "Verification is not configured.")
     patient = _patient_and_phone(db, payload.patient_code)
+    if not patient.get("consent_whatsapp"):
+        raise APIError(
+            403,
+            "WHATSAPP_CONSENT_REQUIRED",
+            "The patient must enable WhatsApp verification messages before requesting a code.",
+        )
     _active_visit(db, patient["id"], payload.purpose)
     previous = db.execute(
         text(

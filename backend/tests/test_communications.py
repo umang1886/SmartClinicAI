@@ -15,9 +15,11 @@ from sqlalchemy import text
 
 from app.api.communications import request_voice_booking_call, twilio_voice_webhook
 from app.api.communications import run_scheduled_jobs
+from app.api.verification import request_lab_verification
 from app.core.errors import APIError
 from app.schemas.auth import AuthProfile
 from app.schemas.communications import VoiceUtteranceIntent
+from app.schemas.laboratory import VerificationRequest
 from app.services import communications, jobs, notifications, voice_booking
 
 
@@ -244,7 +246,7 @@ class CommunicationTests(unittest.TestCase):
             patch.object(
                 notifications,
                 "get_settings",
-                return_value=SimpleNamespace(sms_provider="mock", app_env="development"),
+                return_value=SimpleNamespace(whatsapp_provider="mock", app_env="development"),
             ),
             self.assertLogs("app.services.notifications", level="WARNING") as logs,
         ):
@@ -256,24 +258,28 @@ class CommunicationTests(unittest.TestCase):
                 "lab",
             )
 
-        self.assertIn("Mock lab verification SMS", logs.output[0])
+        self.assertIn("Mock lab verification WhatsApp", logs.output[0])
         self.assertIn("code 654321", logs.output[0])
         self.assertNotIn("+919876543210", logs.output[0])
 
-    def test_visit_verification_otp_is_sent_by_twilio_sms(self) -> None:
+    def test_visit_verification_otp_uses_twilio_whatsapp_auth_template(self) -> None:
         db = RecordingSession()
         patient_id = uuid4()
         with (
             patch.object(
                 notifications,
                 "get_settings",
-                return_value=SimpleNamespace(sms_provider="twilio", app_env="production"),
+                return_value=SimpleNamespace(
+                    whatsapp_provider="twilio",
+                    app_env="production",
+                    twilio_whatsapp_verification_template_sid="HX-verification",
+                ),
             ),
             patch.object(
                 notifications,
-                "send_sms_message",
+                "send_whatsapp_message",
                 return_value="SM123",
-            ) as send_sms,
+            ) as send_whatsapp,
         ):
             notifications.deliver_verification_otp(
                 db,  # type: ignore[arg-type]
@@ -283,17 +289,76 @@ class CommunicationTests(unittest.TestCase):
                 "lab",
             )
 
-        send_sms.assert_called_once_with(
+        send_whatsapp.assert_called_once_with(
             "+919876543210",
-            "Your SmartClinic verification code is 654321. It expires in 5 minutes. Do not share it.",
+            "",
+            template="lab_visit_verification",
+            content_sid="HX-verification",
+            content_variables={"1": "654321"},
         )
         self.assertEqual(len(db.statements), 1)
+        self.assertIn("'whatsapp'", db.statements[0])
         notification_parameters = db.parameters[0]
         self.assertIsInstance(notification_parameters, dict)
         payload = json.loads(str(notification_parameters["payload"]))
-        self.assertEqual(payload["delivery_mode"], "twilio")
+        self.assertEqual(payload["delivery_mode"], "twilio_whatsapp")
         self.assertEqual(payload["provider_message_id"], "SM123")
         self.assertNotIn("654321", str(payload))
+
+    def test_twilio_visit_otp_requires_its_own_whatsapp_template(self) -> None:
+        db = RecordingSession()
+        with (
+            patch.object(
+                notifications,
+                "get_settings",
+                return_value=SimpleNamespace(
+                    whatsapp_provider="twilio",
+                    app_env="production",
+                    twilio_whatsapp_verification_template_sid=None,
+                ),
+            ),
+            patch.object(notifications, "send_whatsapp_message") as send_whatsapp,
+            self.assertRaises(APIError) as error,
+        ):
+            notifications.deliver_verification_otp(
+                db,  # type: ignore[arg-type]
+                uuid4(),
+                "+919876543210",
+                "654321",
+                "pharmacy",
+            )
+
+        self.assertEqual(error.exception.detail["code"], "WHATSAPP_VERIFICATION_TEMPLATE_UNAVAILABLE")
+        send_whatsapp.assert_not_called()
+        self.assertEqual(db.statements, [])
+
+    def test_visit_otp_requires_patient_whatsapp_consent(self) -> None:
+        profile = AuthProfile(
+            id=uuid4(),
+            role="lab_staff",
+            full_name="Lab Staff",
+            email="lab@example.com",
+            is_active=True,
+        )
+        patient_id = uuid4()
+        db = RecordingSession()
+        with (
+            patch("app.api.verification.get_settings", return_value=SimpleNamespace(supabase_service_role_key="test-key")),
+            patch(
+                "app.api.verification._patient_and_phone",
+                return_value={"id": patient_id, "phone": "+919876543210", "consent_whatsapp": False},
+            ),
+            patch("app.api.verification._active_visit") as active_visit,
+            self.assertRaises(APIError) as error,
+        ):
+            request_lab_verification(
+                VerificationRequest(patient_code="SC-2026-00124", purpose="lab"),
+                profile,
+                db,  # type: ignore[arg-type]
+            )
+
+        self.assertEqual(error.exception.detail["code"], "WHATSAPP_CONSENT_REQUIRED")
+        active_visit.assert_not_called()
 
     def test_twilio_sms_uses_configured_sms_sender(self) -> None:
         with (
